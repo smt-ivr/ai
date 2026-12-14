@@ -1572,3 +1572,28 @@ test('tzintuk when ready: not on the list -> registration extension and back; th
   assert.equal((await admin(env, 'GET', 'conversations?via=email', null, token)).data.total, 0);
   assert.equal((await admin(env, 'GET', 'conversations/clients', null, token)).data[0].phone, P);
 });
+
+test('hung up in the middle of an answer: offered at the start of the next call, and the AI knows the answer', async () => {
+  const { env, key } = await setup();
+  await putSetting(env, 'cfg', JSON.stringify({ listenMode: 'voice' }));
+  const long = 'זו תשובה ארוכה מאוד. '.repeat(30);
+  const sent = [];
+  const f = async (url, opts) => { sent.push(JSON.parse(opts.body)); return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: sent.length === 1 ? long : 'בסדר.' }] } }] })); };
+  const P = '0507770000';
+  await call(env, { key, ApiPhone: P, ApiCallId: 'c1', q1: 'ספר לי על הים' }, f);
+  // hangs up right away, long before the answer could be said
+  await handleIvr(new Request('https://x/talk?' + new URLSearchParams({ key, ApiPhone: P, ApiCallId: 'c1', q1: 'ספר לי על הים', hangup: 'yes' })), env, { fetchImpl: f });
+  assert.equal((await env.DB.prepare(`SELECT cut FROM ai_messages WHERE call_id = 'c1'`).first()).cut, 1);
+  // the next call opens with the offer, once
+  const open = decodeURIComponent(await call(env, { key, ApiPhone: P, ApiCallId: 'c2' }, f));
+  assert.match(open, /ניתקתם לפני ששמעתם את כל התשובה על ספר לי על הים/);
+  assert.doesNotMatch(decodeURIComponent(await call(env, { key, ApiPhone: P, ApiCallId: 'c3' }, f)), /ניתקתם/);
+  // and the AI has the full answer when asked
+  await call(env, { key, ApiPhone: P, ApiCallId: 'c2', q1: 'כן תשמיע' }, f);
+  assert.match(sent.at(-1).systemInstruction.parts[0].text, /ניתק באמצע התשובה[\s\S]*זו תשובה ארוכה מאוד/);
+  // a short answer heard to its end is not marked
+  await call(env, { key, ApiPhone: P, ApiCallId: 'c4', q1: 'מה נשמע' }, f);
+  await env.DB.prepare(`UPDATE ai_messages SET at = at - 60 WHERE call_id = 'c4'`).run();
+  await handleIvr(new Request('https://x/talk?' + new URLSearchParams({ key, ApiPhone: P, ApiCallId: 'c4', q1: 'מה נשמע', hangup: 'yes' })), env, { fetchImpl: f });
+  assert.equal((await env.DB.prepare(`SELECT cut FROM ai_messages WHERE call_id = 'c4'`).first()).cut, null);
+});

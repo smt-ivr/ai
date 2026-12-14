@@ -6,7 +6,7 @@
 // highest name present. Answers are saved per (ApiCallId, name): a repeated request answers the same
 // way without asking Gemini again, and the earlier questions of the call are the AI's history.
 import { all, first, geminiKey, getConfig, getKey, getPhone, init, normalizePhone, nowSec, rulesOf, run, speakPer, usedQuestions } from './data.js';
-import { aboutTheService, ask, offTopicText, onTopic, speak } from './gemini.js';
+import { aboutTheService, ask, offTopicText, onTopic, shorten, speak } from './gemini.js';
 import { forgetJar } from './web.js';
 import { closeBrowser } from './browser.js';
 import { playCopy, recentTakes, saveTake, systemsFor } from './files.js';
@@ -144,6 +144,11 @@ async function start(c) {
   if (reg === true) lines.unshift('נרשמתם לצינתוקים. כשהעבודה תסתיים תקבלו צינתוק');
   else if (reg === false) lines.unshift('ההרשמה לצינתוקים לא הושלמה, ולכן לא אוכל לצנתק לכם');
   for (const t of await untold(c.env, c.phone).catch(() => [])) lines.unshift(`שלחתי לכם צינתוק: ${t.summary}`);
+  const cut = await first(c.env, `SELECT id, question FROM ai_messages WHERE phone = ? AND cut = 1 AND at > ? ORDER BY id DESC LIMIT 1`, c.phone, nowSec() - 86400).catch(() => null);
+  if (cut) {
+    await run(c.env, `UPDATE ai_messages SET cut = 2 WHERE phone = ? AND cut = 1`, c.phone);
+    lines.unshift(`בשיחה הקודמת ניתקתם לפני ששמעתם את כל התשובה על ${shorten(cut.question, 60)}. אם תרצו לשמוע אותה, בקשו זאת`);
+  }
   for (const a of await untoldAnswers(c.env, c.phone).catch(() => [])) lines.unshift(`${cfg.adminName || 'המנהל'} ענה לפנייה שלכם בנושא ${a.subject}: ${a.answer}`);
   if (rules.maxQ > 0) {
     const used = await usedQuestions(c.env, c.phone, rules, c.nowMs);
@@ -275,6 +280,8 @@ async function callerInfo(c) {
   if (rings.length) lines.push(`צינתוקים שביקש (השרת מטפל בהם; אל תחזור עליהם אלא אם הוא שואל): ${rings.map((r) => `${hhmm(r.at)} ${{ waiting: `ממתין לסיום העבודה (${r.what || ''})`, sent: `נשלח ב-${hhmm(r.sent_at || r.at)} (${r.summary})${toldNote(r)}`, register: 'ממתין להרשמה', failed: `לא נשלח (${r.summary || 'לא נרשם'})` }[r.status] || r.status}`).join(' | ')}.`);
   const answers = await all(env, `SELECT subject, answer FROM ai_reports WHERE phone = ? AND answer IS NOT NULL AND told = 1 AND answer_at > ? ORDER BY id DESC LIMIT 2`, phone, nowSec() - 86400).catch(() => []);
   if (answers.length) lines.push(`תשובות מהמנהל שהוא שמע בפתיחה או קיבל במייל (לשאלות המשך): ${answers.map((a) => `"${a.subject}": ${a.answer}`).join(' | ')}`);
+  const cut = await first(env, `SELECT question, answer FROM ai_messages WHERE phone = ? AND cut = 2 AND at > ? ORDER BY id DESC LIMIT 1`, phone, nowSec() - 86400).catch(() => null);
+  if (cut) lines.push(`בשיחה הקודמת הוא ניתק באמצע התשובה (ובפתיחת השיחה הוצע לו לשמוע אותה). השאלה: "${shorten(cut.question, 300)}". התשובה המלאה: "${shorten(cut.answer, 1500)}". אם הוא מבקש לשמוע אותה, אמור אותה שוב במלואה.`);
   if (rules.admin) {
     const open = await listReports(env, { status: 'open', limit: 50 });
     if (open.length) lines.push(`יש ${open.length} פניות פתוחות למנהל (בקשות, יכולות חסרות או תקלות). אם הוא שואל אם השאירו לו משהו: list_reports.`);
@@ -309,6 +316,7 @@ async function hangup(env, p, fetchImpl) {
   try {
     await init(env);
     if (!p.key || p.key !== (await getKey(env)) || !p.ApiCallId) return;
+    await markCut(env, p, nowSec()).catch((e) => console.error('[ivr-ai] cut', e?.message || e));
     await forgetJar(env, String(p.ApiCallId)); // the browser's login ends with the call
     const own = await yemotToken(env);
     if (own) await remove(own, `${playCopy(p.ApiCallId)}.wav`, fetchImpl); // a file copied from another system to play
@@ -325,6 +333,19 @@ async function hangup(env, p, fetchImpl) {
     }
     await Promise.all([remove(token, `${answerPath(p.ApiCallId, q.n)}.wav`, fetchImpl), remove(token, `${REC_FOLDER}/${recName(p.ApiCallId, q.n + 1)}.wav`, fetchImpl)]);
   } catch (e) { console.error('[ivr-ai] hangup', e?.message || e); }
+}
+
+/** Speaking time of an answer, roughly (about 13 letters a second), plus a little. */
+const speakSec = (text) => Math.ceil(String(text || '').length / 13) + 2;
+/**
+ * Hung up before the last answer could be heard to its end: the answer is marked (cut = 1), offered at the start
+ * of the next call (cut = 2), and known to the AI for that call.
+ */
+async function markCut(env, p, nowS) {
+  const q = lastQuestion(p);
+  if (!q) return;
+  const row = await first(env, `SELECT id, answer, at, ms FROM ai_messages WHERE call_id = ? AND q_name = ? AND status = 'ok'`, String(p.ApiCallId), `q${q.n}`);
+  if (row?.answer && nowS - row.at < speakSec(row.answer)) await run(env, `UPDATE ai_messages SET cut = 1 WHERE id = ?`, row.id);
 }
 
 /** Nothing was asked: try once more, then end the call. */
