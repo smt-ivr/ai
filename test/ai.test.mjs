@@ -1535,6 +1535,19 @@ test('tzintuk when ready: not on the list -> registration extension and back; th
   assert.equal(extIni, 'type=api\napi_link=https://x/talk\ntitle=AI');
   assert.equal((await admin(env, 'GET', 'tzintuk/settings', null, token, yem)).data.ext.link_ok, true);
   assert.equal(st.system, '');
+  // the extension against the settings: the key line is missing, applied directly (its own lines stay)
+  const ex = (await admin(env, 'GET', 'extension', null, token, yem)).data;
+  assert.equal(ex.found, true);
+  assert.equal(ex.in_sync, false);
+  assert.ok(ex.missing.some((l) => l === 'api_add_0=key=…'));
+  assert.equal((await admin(env, 'POST', 'extension/apply', {}, token, yem)).status, 200);
+  assert.match(extIni, /^type=api\napi_link=https:\/\/x\/talk\napi_add_0=key=\w+/);
+  assert.match(extIni, /\ntitle=AI$/);
+  assert.equal((await admin(env, 'GET', 'extension', null, token, yem)).data.in_sync, true);
+  // mail settings: an empty sender never erases the saved one
+  await admin(env, 'PUT', 'mail-settings', { mail_from: 'a@example.com' }, token);
+  await admin(env, 'PUT', 'mail-settings', { resend_key: '', mail_from: '' }, token);
+  assert.equal((await admin(env, 'GET', 'mail-settings', null, token)).data.mail_from, 'a@example.com');
   assert.equal(st.ai_ext, '5');
   assert.equal(st.ext.is_ai, true);
   assert.deepEqual([st.approved.main, st.approved.secondary], ['037000000', ['037000001']]);

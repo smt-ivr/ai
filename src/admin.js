@@ -272,6 +272,31 @@ const ROUTES = [
     }
     return json({ ok: true, ai_ext: await aiExtension(env), caller_id: await tzintukCaller(env) });
   }],
+  // The AI extension in Yemot against the settings here: what its ext.ini should hold (this server's address,
+  // the access key, the music on hold) and whether it does.
+  ['GET', /^extension$/, async (env, req, url, m, ctx) => {
+    const token = await yemotToken(env);
+    const path = await aiExtension(env);
+    const expected = extIni(await getConfig(env), await getKey(env), talkUrl(req));
+    if (!token || !path) return json({ path, has_token: !!token, found: false, expected });
+    const ini = await readExtIni(token, path, ctx.fetchImpl);
+    if (ini == null) return json({ path, has_token: true, found: false, expected });
+    const have = new Set(ini.split('\n').map((l) => l.trim()));
+    const missing = expected.split('\n').filter((l) => !have.has(l));
+    const link = ((ini.match(/^api_link=(.*)$/m) || [])[1] || '').trim();
+    return json({ path, has_token: true, found: true, ini, expected, in_sync: !missing.length, missing: missing.map((l) => l.replace(/^(api_add_0=key=).+$/, '$1…')), link, link_ok: link === talkUrl(req) });
+  }],
+  // Writes the settings into the extension: its own lines (title, …) stay, the AI lines are replaced
+  ['POST', /^extension\/apply$/, async (env, req, url, m, ctx) => {
+    const token = await yemotToken(env);
+    if (!token) throw new HttpError(400, 'לא הוגדר טוקן של ימות המשיח');
+    const path = await aiExtension(env);
+    if (!path) throw new HttpError(400, 'לא ידועה שלוחת ה-AI. כותבים אותה בשדה "שלוחת ה-AI"');
+    const cur = (await readExtIni(token, path, ctx.fetchImpl)) ?? '';
+    const keep = cur.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim() && !/^(type|api_[\w]*)=/.test(l));
+    await writeExtIni(token, path, [extIni(await getConfig(env), await getKey(env), talkUrl(req)), ...keep].join('\n'), ctx.fetchImpl);
+    return json({ ok: true, path });
+  }],
   // The AI extension's ext.ini, edited on the page; fix_link: only api_link is set to this server's address
   ['PUT', /^ext-ini$/, async (env, req, url, m, ctx) => {
     const b = await body(req);
@@ -538,9 +563,10 @@ const ROUTES = [
       if (!/^re_[A-Za-z0-9_]{10,}$/.test(String(b.resend_key))) throw new HttpError(400, 'מפתח Resend לא תקין (מתחיל ב-re_)');
       await putSetting(env, 'resend_key', String(b.resend_key));
     }
-    if (b.mail_from !== undefined) {
+    // an empty field keeps the saved sender (a mail cannot go out without one)
+    if (String(b.mail_from || '').trim()) {
       const f = String(b.mail_from || '').trim();
-      if (f && !/^([^<>]*<)?[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+>?$/.test(f)) throw new HttpError(400, 'כתובת שולח לא תקינה');
+      if (!/^([^<>]*<)?[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+>?$/.test(f)) throw new HttpError(400, 'כתובת שולח לא תקינה');
       await putSetting(env, 'mail_from', f);
     }
     return json({ ok: true });
@@ -548,7 +574,9 @@ const ROUTES = [
   ['POST', /^mail-settings\/test$/, async (env) => {
     const to = await adminEmails(env);
     if (!to.length) throw new HttpError(400, 'לטלפון המנהל לא מוגדר מייל (בלשונית לקוחות)');
-    for (const addr of to) await sendMail(env, { to: addr, subject: 'בדיקת שליחת מיילים', html: cardHtml('בדיקת שליחת מיילים', [], 'אם המייל הזה הגיע, שליחת המיילים של שיחה עם AI עובדת.'), text: 'שליחת המיילים עובדת.' });
+    try {
+      for (const addr of to) await sendMail(env, { to: addr, subject: 'בדיקת שליחת מיילים', html: cardHtml('בדיקת שליחת מיילים', [], 'אם המייל הזה הגיע, שליחת המיילים של שיחה עם AI עובדת.'), text: 'שליחת המיילים עובדת.' });
+    } catch (e) { throw new HttpError(502, String(e?.message || e)); }
     return json({ ok: true, to: to.map((x) => x.replace(/^(.).*(@.*)$/, '$1…$2')) });
   }],
   // The menu counters. Faults and failed tzintukim count only since the tab was last opened (?seen_x=time);

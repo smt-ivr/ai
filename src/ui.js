@@ -670,18 +670,8 @@ async function drawTzSettings() {
     : t.ext == null ? '<span class="chip danger">לא נמצא ext.ini בנתיב הזה</span>'
     : t.ext.is_ai ? '<span class="chip ok">' + ic('check', ' style="width:12px;height:12px"') + ' זו שלוחת ה-AI</span>' + (t.ext.title ? ' <span class="muted small">' + esc(t.ext.title) + '</span>' : '')
     : '<span class="chip danger">השלוחה מסוג ' + esc(t.ext.type || 'לא ידוע') + ', לא שלוחת ה-AI</span>';
-  const e = t.ext;
-  const linkBox = !e ? '' :
-    '<div class="sub-h" style="margin-top:16px;font-weight:650">השלוחה בימות המשיח <span class="muted small" dir="ltr">ivr2:' + esc(t.ai_ext) + '/ext.ini</span></div>' +
-    '<div class="row" style="gap:10px;margin-top:6px;align-items:center;flex-wrap:wrap">' +
-      (e.link_ok ? '<span class="chip ok">' + ic('check', ' style="width:12px;height:12px"') + ' הכתובת מעודכנת</span>'
-        : '<span class="chip warn">הכתובת בשלוחה אינה הכתובת הנוכחית</span><button class="btn primary sm" id="extFix">' + ic('check') + ' עדכון לכתובת הנוכחית</button>') +
-      '<code dir="ltr" class="small" style="word-break:break-all">' + esc(e.link || '(אין api_link)') + '</code></div>' +
-    (e.link_ok ? '' : '<p class="hint">הכתובת הנוכחית: <code dir="ltr">' + esc(e.talk) + '</code></p>') +
-    '<details style="margin-top:10px"><summary class="small" style="cursor:pointer">עריכת ext.ini של השלוחה</summary>' +
-      '<textarea id="extIni" dir="ltr" rows="8" spellcheck="false" style="width:100%;margin-top:8px;font-family:ui-monospace,Consolas,monospace;font-size:13px">' + esc(e.ini) + '</textarea>' +
-      '<div class="row" style="gap:8px;margin-top:8px"><button class="btn sm" id="extSave">' + ic('check') + ' שמירת ext.ini בימות המשיח</button></div></details>';
-  box.innerHTML = '<div class="card-h"><h3>' + ic('sliders') + ' שלוחת ה-AI והצינתוקים</h3></div><div class="card-b">' +
+  const linkBox = '<p class="hint" style="margin-top:12px">את השלוחה עצמה (הכתובת, המוזיקה, עריכת ext.ini) מנהלים ב<a href="#" id="toExt">חיבור והגדרות ← השלוחה בימות</a>.</p>';
+  box.innerHTML = '<div class="card-h"><h3>' + ic('sliders') + ' הגדרות צינתוק</h3></div><div class="card-b">' +
     (t.error ? '<div class="note-box danger">' + ic('alert') + '<div>' + esc(t.error) + '</div></div>' : '') +
     '<div class="grid2"><label class="f">שלוחת ה-AI במערכת<input id="tzExt" dir="ltr" value="' + esc(t.ai_ext) + '" placeholder="למשל 5"></label>' +
     '<label class="f">הזיהוי שממנו יוצא הצינתוק<select id="tzCaller"><option value="">ברירת המחדל של המערכת</option>' +
@@ -693,16 +683,7 @@ async function drawTzSettings() {
   $('#tzSave').onclick = async () => {
     try { await api('tzintuk/settings', { method: 'PUT', body: { ai_ext: $('#tzExt').value.trim(), caller_id: $('#tzCaller').value } }); toast('נשמר'); drawTzSettings().catch(fail); } catch (err) { fail(err); }
   };
-  const fix = $('#extFix');
-  if (fix) fix.onclick = async () => {
-    fix.disabled = true;
-    try { await api('ext-ini', { method: 'PUT', body: { fix_link: true } }); toast('השלוחה עודכנה לכתובת הנוכחית'); drawTzSettings().catch(fail); } catch (err) { fail(err); fix.disabled = false; }
-  };
-  const sv = $('#extSave');
-  if (sv) sv.onclick = async () => {
-    if (!(await ask({ title: 'שמירת ext.ini', text: 'הקובץ יוחלף בשלוחה ' + t.ai_ext + ' בימות המשיח. טעות כאן יכולה להשבית את השלוחה.', ok: 'שמירה' }))) return;
-    try { await api('ext-ini', { method: 'PUT', body: { ini: $('#extIni').value } }); toast('נשמר בימות המשיח'); drawTzSettings().catch(fail); } catch (err) { fail(err); }
-  };
+  $('#toExt').onclick = (ev) => { ev.preventDefault(); state.setup = 'ext'; showTab('setup'); };
 }
 
 async function testTzintuk(btn, phone) {
@@ -1249,115 +1230,178 @@ function holdValue(v, other) {
   return { holdMusic: 'custom', holdName: v === 'other' ? String(other || '').trim() : v };
 }
 // mail sending (Resend): the key and the sender address, kept in this line's own settings
-async function drawMailSetup() {
-  const m = await api('mail-settings');
-  $('#main').insertAdjacentHTML('beforeend', '<form class="card" id="mf"><div class="card-h"><h3>' + ic('mail') + ' שליחת מיילים</h3>' +
-    (m.ready ? '<span class="chip ok">' + ic('check', ' style="width:12px;height:12px"') + ' מוגדר</span>' : '<span class="chip danger">לא מוגדר</span>') + '</div><div class="card-b">' +
+// ------------------------------------------------------------------ connection and settings (sections, each saved on its own)
+const SETUP = [['conn', 'חיבורים', 'key'], ['ext', 'השלוחה בימות', 'phone'], ['model', 'המודל והתשובות', 'spark'], ['voice', 'שמיעה וקול', 'chat'], ['create', 'יצירה וכלים', 'today'], ['sec', 'אבטחה ונתונים', 'lock']];
+const okChip = (t) => '<span class="chip ok">' + ic('check', ' style="width:12px;height:12px"') + ' ' + t + '</span>';
+const badChip = (t, kind) => '<span class="chip ' + (kind || 'danger') + '">' + t + '</span>';
+
+async function viewSetup() {
+  const sec = SETUP.some((x) => x[0] === state.setup) ? state.setup : (store.get('ai_setup') || 'conn');
+  state.setup = SETUP.some((x) => x[0] === sec) ? sec : 'conn';
+  const main = $('#main');
+  main.innerHTML = '<div class="seg" id="setupNav" style="margin-bottom:14px">' + SETUP.map((x) => '<button data-sec="' + x[0] + '"' + (x[0] === state.setup ? ' class="on"' : '') + '>' + ic(x[2], ' style="width:15px;height:15px;vertical-align:-3px"') + ' ' + x[1] + '</button>').join('') + '</div><div id="setupBody"><div class="card"><div class="card-b"><div class="skel"></div></div></div></div>';
+  $('#setupNav').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (!b) return; state.setup = b.dataset.sec; store.set('ai_setup', state.setup); viewSetup().catch(fail); };
+  await ({ conn: setupConn, ext: setupExt, model: setupModel, voice: setupVoice, create: setupCreate, sec: setupSec })[state.setup]();
+}
+const setupBody = () => $('#setupBody');
+/** Saves only this section's fields; returns the saved config. */
+async function saveCfg(body) { const r = await api('config', { method: 'PUT', body: body }); toast('נשמר'); return r.config; }
+
+// ---- connections: Gemini, Yemot, mail
+async function setupConn() {
+  const [{ config: c }, g, y, m] = await Promise.all([api('config'), api('gemini'), api('yemot'), api('mail-settings')]);
+  setupBody().innerHTML =
+    '<div class="card"><div class="card-h"><h3>' + ic('key') + ' מפתח Gemini</h3>' + (g.has_key ? okChip('מוגדר ' + esc(g.masked) + (g.source === 'env' ? ' (מהגדרות השרת)' : '')) : badChip('לא מוגדר')) + '</div><div class="card-b">' +
+    '<p class="hint" style="margin-top:0">מפתח API של Google AI Studio (aistudio.google.com ← Get API key). משמש את הקו, את המיילים ואת הצ׳אט. נשמר בשרת ולא מוצג שוב בשלמותו.</p>' +
+    '<form id="gForm" class="row" style="margin-top:10px"><input id="gk" class="grow" dir="ltr" placeholder="' + (g.has_key ? 'להחלפה בלבד' : 'AIza…') + '" autocomplete="off"><button class="btn primary">' + ic('check') + ' שמירה</button>' +
+    (g.source === 'db' ? '<button type="button" class="btn danger" id="gdel">' + ic('trash') + ' מחיקה</button>' : '') + '</form></div></div>' +
+
+    '<div class="card"><div class="card-h"><h3>' + ic('phone') + ' ימות המשיח</h3>' + (y.has_token ? okChip('מחובר ' + esc(y.masked)) : badChip('לא מחובר', c.listenMode === 'voice' ? '' : 'danger')) + '</div><div class="card-b">' +
+    '<p class="hint" style="margin-top:0">החיבור למערכת של קו ה-AI: הורדת הקלטות השאלות, קול של Gemini, צינתוקים, וניהול השלוחה ישירות מכאן. כותבים <code>מספר מערכת:סיסמה</code> או מפתח API של ימות המשיח.</p>' +
+    '<form id="yForm" class="row" style="margin-top:10px"><input id="yt" class="grow" dir="ltr" placeholder="' + (y.has_token ? 'להחלפה בלבד' : '0771234567:password') + '" autocomplete="off"><button class="btn primary">' + ic('check') + ' שמירה ובדיקה</button>' +
+    (y.source === 'db' ? '<button type="button" class="btn danger" id="ydel">' + ic('trash') + ' ניתוק</button>' : '') + '</form></div></div>' +
+
+    '<form class="card" id="mailForm"><div class="card-h"><h3>' + ic('mail') + ' מיילים</h3>' + (m.ready ? okChip('מוגדר') : badChip('לא מוגדר')) + '</div><div class="card-b">' +
     '<div class="grid2"><label class="f">מפתח Resend' + (m.has_key ? ' (שמור: ' + esc(m.key_hint) + ')' : '') + '<input name="resend_key" dir="ltr" autocomplete="off" placeholder="' + (m.has_key ? 'להחלפה בלבד' : 're_...') + '"></label>' +
     '<label class="f">כתובת שולח (הדומיין שלה מאומת ב-Resend)<input name="mail_from" dir="ltr" value="' + esc(m.mail_from || '') + '" placeholder="name@smti.uk"></label></div>' +
-    '<p class="hint">המיילים יוצאים מ-ai@' + esc(m.domain || 'הדומיין') + '. המיילים הנכנסים לכתובת הזו מגיעים לכאן (ניתוב מיילים ב-Cloudflare).</p>' +
-    '<div class="row" style="gap:8px;margin-top:8px"><button class="btn primary sm">' + ic('check') + ' שמירה</button><button type="button" class="btn sm" id="mtest">' + ic('send') + ' מייל בדיקה למנהל</button></div></div></form>');
-  $('#mf').onsubmit = async (e) => {
+    '<p class="hint">מיילים יוצאים מ-<b dir="ltr">ai@' + esc(m.domain || 'הדומיין') + '</b>, ומיילים שנשלחים לכתובת הזו מגיעים לקו. את הסינון של מי מותר לכתוב קובעים בלשונית "הגבלות והנחיות".</p>' +
+    '<div class="row" style="gap:8px;margin-top:8px"><button class="btn primary sm">' + ic('check') + ' שמירה</button><button type="button" class="btn sm" id="mtest">' + ic('send') + ' מייל בדיקה למנהל</button></div></div></form>';
+  $('#gForm').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api('gemini', { method: 'PUT', body: { key: $('#gk').value.trim() } }); toast('המפתח נשמר'); setupConn().catch(fail); } catch (err) { fail(err); }
+  };
+  if ($('#gdel')) $('#gdel').onclick = async () => {
+    if (!(await ask({ title: 'מחיקת המפתח', text: 'בלי מפתח הקו, המיילים והצ׳אט לא יוכלו לענות.', ok: 'מחיקה', danger: true }))) return;
+    try { await api('gemini', { method: 'DELETE' }); toast('נמחק'); setupConn().catch(fail); } catch (err) { fail(err); }
+  };
+  $('#yForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button'); btn.disabled = true;
+    try { await api('yemot', { method: 'PUT', body: { token: $('#yt').value.trim() } }); toast('נשמר ונבדק'); setupConn().catch(fail); } catch (err) { fail(err); btn.disabled = false; }
+  };
+  if ($('#ydel')) $('#ydel').onclick = async () => {
+    if (!(await ask({ title: 'ניתוק מימות המשיח', text: 'במצב הקלטה הקו לא יוכל לענות, וגם צינתוקים וקול של Gemini יפסיקו.', ok: 'ניתוק', danger: true }))) return;
+    try { await api('yemot', { method: 'DELETE' }); toast('נותק'); setupConn().catch(fail); } catch (err) { fail(err); }
+  };
+  $('#mailForm').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    try { await api('mail-settings', { method: 'PUT', body: { resend_key: String(f.get('resend_key') || '').trim(), mail_from: String(f.get('mail_from') || '').trim() } }); toast('נשמר'); $('#mf').remove(); drawMailSetup().catch(fail); } catch (err) { fail(err); }
+    try { await api('mail-settings', { method: 'PUT', body: { resend_key: String(f.get('resend_key') || '').trim(), mail_from: String(f.get('mail_from') || '').trim() } }); toast('נשמר'); setupConn().catch(fail); } catch (err) { fail(err); }
   };
   $('#mtest').onclick = async () => {
     try { const r = await api('mail-settings/test', { method: 'POST', body: {} }); toast('נשלח ל-' + r.to.join(', ')); } catch (err) { fail(err); }
   };
 }
 
-async function viewSetup() {
-  const [{ config: c }, g, s, y] = await Promise.all([api('config'), api('gemini'), api('setup'), api('yemot')]);
-  const link = location.origin + BASE + 'talk';
-  const ini = (await api('ini?link=' + encodeURIComponent(link))).ini;
-  const main = $('#main');
-  main.innerHTML =
-    '<div class="card"><div class="card-h"><h3>' + ic('key') + ' מפתח Gemini</h3>' + (g.has_key ? '<span class="chip ok">' + ic('check', ' style="width:12px;height:12px"') + ' מוגדר ' + esc(g.masked) + (g.source === 'env' ? ' (מהגדרות השרת)' : '') + '</span>' : '<span class="chip danger">לא מוגדר</span>') + '</div><div class="card-b">' +
-    '<p class="hint" style="margin-top:0">מפתח API של Google AI Studio (נוצר ב-aistudio.google.com, בלחיצה על Get API key). הוא נשמר בשרת ולא מוצג שוב בשלמותו.</p>' +
-    '<form id="gf" class="row" style="margin-top:10px"><input id="gk" class="grow" dir="ltr" placeholder="AIza…" autocomplete="off"><button class="btn primary">' + ic('check') + ' שמירה</button>' +
-    (g.source === 'db' ? '<button type="button" class="btn danger" id="gdel">' + ic('trash') + ' מחיקה</button>' : '') + '</form></div></div>' +
+// ---- the extension in Yemot: checked against the settings, applied directly
+async function setupExt() {
+  const x = await api('extension');
+  const state_ = !x.has_token ? badChip('אין חיבור לימות המשיח (בחיבורים)')
+    : !x.path ? badChip('לא ידועה השלוחה', 'warn')
+    : !x.found ? badChip('לא נמצא ext.ini בשלוחה ' + esc(x.path))
+    : x.in_sync ? okChip('השלוחה מעודכנת בכל ההגדרות')
+    : badChip('השלוחה לא מעודכנת', 'warn');
+  setupBody().innerHTML =
+    '<div class="card"><div class="card-h"><h3>' + ic('phone') + ' שלוחת ה-AI בימות המשיח</h3>' + state_ + '</div><div class="card-b">' +
+    '<div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap"><label class="f" style="flex:0 1 220px">השלוחה במערכת<input id="extPath" dir="ltr" value="' + esc(x.path || '') + '" placeholder="למשל 10"></label>' +
+    '<button class="btn sm" id="extPathSave">' + ic('check') + ' שמירת השלוחה</button>' +
+    (x.found && !x.in_sync ? '<button class="btn primary" id="extApply">' + ic('check') + ' עדכון השלוחה עכשיו</button>' : '') +
+    (!x.found && x.has_token && x.path ? '<button class="btn primary" id="extApply">' + ic('plus') + ' הגדרת השלוחה עכשיו</button>' : '') + '</div>' +
+    (x.found && !x.in_sync ? '<div class="note-box warn" style="margin-top:12px">' + ic('alert') + '<div>חסר בשלוחה: <code dir="ltr">' + x.missing.map(esc).join('</code> · <code dir="ltr">') + '</code>. הלחיצה על "עדכון השלוחה" כותבת את ההגדרות ישירות בימות המשיח, ושאר השורות בשלוחה (כמו title) נשארות.</div></div>' : '') +
+    (x.found ? '<div class="row" style="gap:8px;margin-top:12px;align-items:center;flex-wrap:wrap"><span class="muted small">כתובת:</span><code dir="ltr" class="small" style="word-break:break-all">' + esc(x.link || '(אין)') + '</code>' + (x.link_ok ? okChip('נכונה') : badChip('ישנה', 'warn')) + '</div>' : '') +
+    '<p class="hint">השלוחה נלמדת אוטומטית מכל שיחה שנכנסת. שינויים במוזיקה בהמתנה או במפתח הגישה מתעדכנים בשלוחה אוטומטית.</p></div></div>' +
 
-    '<div class="card"><div class="card-h"><h3>' + ic('phone') + ' טוקן ימות המשיח</h3>' + (y.has_token ? '<span class="chip ok">' + ic('check', ' style="width:12px;height:12px"') + ' מוגדר ' + esc(y.masked) + '</span>' : '<span class="chip ' + (c.listenMode === 'voice' ? '' : 'danger') + '">לא מוגדר</span>') + '</div><div class="card-b">' +
-    '<p class="hint" style="margin-top:0">כדי להוריד את הקלטת השאלה ולשלוח אותה ל-Gemini (במצב "הקלטה ושליחה ל-Gemini"). כותבים <code>מספר מערכת:סיסמה</code>, או מפתח API של ימות המשיח. ההקלטה נמחקת מימות המשיח מיד אחרי שנשלחה.</p>' +
-    '<form id="yf" class="row" style="margin-top:10px"><input id="yt" class="grow" dir="ltr" placeholder="0771234567:password" autocomplete="off"><button class="btn primary">' + ic('check') + ' שמירה ובדיקה</button>' +
-    (y.source === 'db' ? '<button type="button" class="btn danger" id="ydel">' + ic('trash') + ' מחיקה</button>' : '') + '</form></div></div>' +
+    (x.found ? '<div class="card"><div class="card-h"><h3>' + ic('edit') + ' עריכה ישירה של ext.ini</h3><span class="muted small" dir="ltr">ivr2:' + esc(x.path) + '/ext.ini</span></div><div class="card-b">' +
+      '<textarea id="extIni" dir="ltr" rows="9" spellcheck="false" style="width:100%;font-family:ui-monospace,Consolas,monospace;font-size:13px">' + esc(x.ini) + '</textarea>' +
+      '<div class="row" style="gap:8px;margin-top:8px"><button class="btn sm" id="extSave">' + ic('check') + ' שמירה בימות המשיח</button><button class="btn sm ghost" id="extExpected">' + ic('copy') + ' הצגת ההגדרה המומלצת</button></div>' +
+      '<pre id="extExp" hidden style="margin-top:10px">' + esc(x.expected) + '</pre></div></div>' : '') +
 
-    '<form id="mf" class="card"><div class="card-h"><h3>' + ic('spark') + ' המודל והתשובות</h3></div><div class="card-b"><div class="grid2">' +
+    '<div class="card"><div class="card-h"><h3>' + ic('lock') + ' מפתח הגישה של השלוחה</h3></div><div class="card-b row" style="flex-wrap:wrap;gap:10px"><span class="grow muted small">רק בקשות עם המפתח הזה מקבלות תשובה. אם הוא דלף מחליפים אותו, והשלוחה מתעדכנת אוטומטית.</span><button class="btn sm danger" id="rot">' + ic('reset') + ' החלפת המפתח</button></div></div>';
+  const apply = async (btn) => {
+    if (btn) btn.disabled = true;
+    try { const r = await api('extension/apply', { method: 'POST', body: {} }); toast('השלוחה ' + r.path + ' עודכנה'); setupExt().catch(fail); } catch (err) { fail(err); if (btn) btn.disabled = false; }
+  };
+  if ($('#extApply')) $('#extApply').onclick = (e) => apply(e.currentTarget);
+  $('#extPathSave').onclick = async () => {
+    try { await api('tzintuk/settings', { method: 'PUT', body: { ai_ext: $('#extPath').value.trim() } }); toast('נשמר'); setupExt().catch(fail); } catch (err) { fail(err); }
+  };
+  if ($('#extSave')) $('#extSave').onclick = async () => {
+    if (!(await ask({ title: 'שמירת ext.ini', text: 'הקובץ יוחלף בשלוחה ' + x.path + ' בימות המשיח. טעות כאן יכולה להשבית את הקו.', ok: 'שמירה' }))) return;
+    try { await api('ext-ini', { method: 'PUT', body: { ini: $('#extIni').value } }); toast('נשמר בימות המשיח'); setupExt().catch(fail); } catch (err) { fail(err); }
+  };
+  if ($('#extExpected')) $('#extExpected').onclick = () => { $('#extExp').hidden = !$('#extExp').hidden; };
+  $('#rot').onclick = async () => {
+    if (!(await ask({ title: 'החלפת מפתח הגישה', text: x.found ? 'המפתח יוחלף והשלוחה תתעדכן מיד.' : 'המפתח יוחלף. השלוחה לא נמצאה, ולכן צריך לעדכן אותה.', ok: 'החלפה', danger: true }))) return;
+    try { await api('setup/rotate', { method: 'POST' }); if (x.found) await api('extension/apply', { method: 'POST', body: {} }); toast(x.found ? 'המפתח הוחלף והשלוחה עודכנה' : 'המפתח הוחלף'); setupExt().catch(fail); } catch (err) { fail(err); }
+  };
+}
+
+// ---- the model and the answers
+async function setupModel() {
+  const [{ config: c }, g] = await Promise.all([api('config'), api('gemini')]);
+  setupBody().innerHTML = '<form id="fModel" class="card"><div class="card-h"><h3>' + ic('spark') + ' המודל והתשובות בקו</h3></div><div class="card-b"><div class="grid2">' +
     '<label class="f">מודל<span class="row"><select name="model" id="msel" class="grow" dir="ltr"><option value="' + esc(c.model) + '">' + esc(c.model) + '</option></select>' +
-    '<button type="button" class="btn sm" id="mload"' + (g.has_key ? '' : ' disabled title="קודם שומרים מפתח"') + '>' + ic('reset') + ' טעינת מודלים</button></span><span class="hint" id="mhint" style="margin:0"></span></label>' +
+    '<button type="button" class="btn sm" id="mload"' + (g.has_key ? '' : ' disabled title="קודם שומרים מפתח"') + '>' + ic('reset') + '</button></span><span class="hint" id="mhint" style="margin:0"></span></label>' +
+    '<label class="f">מודל גיבוי כשהמודל איטי (ריק = כבוי)<select name="backupModel" id="bsel" dir="ltr"><option value="">ללא</option>' + (c.backupModel ? '<option selected>' + esc(c.backupModel) + '</option>' : '') + '</select></label>' +
+    '<label class="f">אחרי כמה שניות לשאול גם את הגיבוי<input name="backupAfterSec" type="number" min="0" max="50" value="' + c.backupAfterSec + '"></label>' +
+    '<label class="f">זמן המתנה מקסימלי לתשובה (שניות)<input name="timeoutSec" type="number" min="3" max="60" value="' + c.timeoutSec + '"></label>' +
     '<label class="f">אורך תשובה מקסימלי (תווים)<input name="maxChars" type="number" min="50" max="4000" value="' + c.maxChars + '"></label>' +
     '<label class="f">יצירתיות (0 עד 2)<input name="temperature" type="number" min="0" max="2" step="0.1" value="' + c.temperature + '"></label>' +
-    '<label class="f">זמן המתנה מקסימלי לתשובה (שניות)<input name="timeoutSec" type="number" min="3" max="60" value="' + c.timeoutSec + '"></label>' +
-    '<label class="f">מודל גיבוי כשהמודל איטי (ריק = כבוי)<input name="backupModel" dir="ltr" list="models" value="' + esc(c.backupModel || '') + '"></label>' +
-    '<label class="f">אחרי כמה שניות לשאול גם את הגיבוי<input name="backupAfterSec" type="number" min="0" max="50" value="' + c.backupAfterSec + '"></label>' +
-    sw('noThinking', c.noThinking, 'תשובה מהירה', 'בלי שלב "חשיבה", או עם חשיבה מינימלית במודלים החדשים. מומלץ בטלפון') +
+    '</div><div class="grid2" style="margin-top:14px">' +
+    sw('noThinking', c.noThinking, 'תשובה מהירה', 'בלי שלב "חשיבה", או עם חשיבה מינימלית. מומלץ בטלפון') +
     sw('history', c.history, 'זיכרון בתוך השיחה', 'ה-AI רואה את השאלות והתשובות הקודמות באותה שיחה') +
-    sw('keepRecordings', c.keepRecordings, 'לשמור את הקלטות השאלות', 'נשמרות בימות המשיח בתיקייה aiq, ואפשר לשמוע אותן בלשונית שיחות. כבוי: נמחקות מיד אחרי השליחה ל-Gemini') +
-    sw('musicEnabled', c.musicEnabled, 'יצירת מוזיקה', 'מתקשר יכול לבקש קטע מוזיקה. נוצר ברקע בערך דקה, ואפשר לשמוע אותו בשיחה') +
-    '<label class="f">שירה במוזיקה<select name="musicVocals">' + [['both', 'קול גבר, וזמרת רק כשמבקשים'], ['male', 'קול גבר בלבד'], ['none', 'בלי שירה']].map(([v, t]) => '<option value="' + v + '"' + (c.musicVocals === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
-    '<label class="f">קטעי מוזיקה לטלפון ביום<input name="musicPerDay" type="number" min="0" max="100" value="' + c.musicPerDay + '"></label>' +
-    '<label class="f">גלישה באתרים, כולל כניסה עם שם משתמש וסיסמה<select name="browse">' + [['admin', 'רק מטלפון של מנהל'], ['all', 'לכל המתקשרים'], ['off', 'כבוי']].map(([v, t]) => '<option value="' + v + '"' + (c.browse === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
-    sw('webSearch', c.webSearch, 'חיפוש באינטרנט', 'ה-AI יכול לבדוק באינטרנט (Google Search): מזג אוויר, חדשות, שעות פתיחה. החיפוש עולה בנפרד ב-Gemini מעבר למכסה החינמית') +
-    '</div><div class="section-t">' + ic('phone') + ' זיהוי הדיבור</div><div class="grid2">' +
-    '<label class="f">איך מקבלים את השאלה<select name="listenMode"><option value="record"' + (c.listenMode !== 'voice' ? ' selected' : '') + '>הקלטה ושליחה ל-Gemini (בלי יחידות זיהוי דיבור)</option><option value="voice"' + (c.listenMode === 'voice' ? ' selected' : '') + '>זיהוי דיבור של ימות המשיח (עולה יחידות)</option></select></label>' +
-    '<label class="f">שפת הזיהוי (רק בזיהוי דיבור)<select name="lang">' + [['he-IL', 'עברית'], ['en-US', 'אנגלית'], ['ar-IL', 'ערבית'], ['ru-RU', 'רוסית'], ['fr-FR', 'צרפתית']].map(([v, t]) => '<option value="' + v + '"' + (c.lang === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
-    '<label class="f">שקט שמסיים את השאלה (שניות, רק בזיהוי דיבור)<input name="silenceSec" type="number" min="1" max="10" value="' + c.silenceSec + '"></label>' +
-    '<label class="f">אורך שאלה מקסימלי (שניות)<input name="maxRecordSec" type="number" min="5" max="120" value="' + c.maxRecordSec + '"></label>' +
-    '</div><div class="section-t">' + ic('chat') + ' הקול של התשובה</div><div class="grid2">' +
-    '<label class="f">מי מקריא את התשובה<select name="voice"><option value="yemot"' + (c.voice !== 'gemini' ? ' selected' : '') + '>ההקראה של ימות המשיח (מהיר)</option><option value="gemini"' + (c.voice === 'gemini' ? ' selected' : '') + '>קול טבעי של Gemini (כמה שניות יותר)</option></select></label>' +
-    '<label class="f">קול<span class="row"><select name="ttsVoice" id="tv" class="grow" dir="ltr">' + ['Orus', 'Charon', 'Puck', 'Fenrir', 'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Algenib', 'Rasalgethi', 'Alnilam', 'Schedar', 'Achird', 'Zubenelgenubi', 'Sadachbia', 'Sadaltager'].map((v) => '<option' + (c.ttsVoice === v ? ' selected' : '') + '>' + v + '</option>').join('') + '</select><button type="button" class="btn sm" id="tplay">' + ic('send') + ' השמעה</button></span></label>' +
-    '<label class="f">מודל הקול<input name="ttsModel" dir="ltr" value="' + esc(c.ttsModel) + '"></label>' +
-    '</div><p class="hint">בקול של Gemini התשובה נוצרת כקובץ שמע ועולה לימות המשיח, ולכן צריך טוקן של ימות המשיח. אם יצירת הקול נכשלת, ימות המשיח מקריאים את הטקסט. ההודעות הקבועות נשארות בהקראה של ימות המשיח.</p>' +
-    '</div><div class="section-t">' + ic('today') + ' מוזיקה בהמתנה לתשובה</div><div class="grid2">' +
-    '<label class="f">מה שומעים בזמן ש-AI חושב<select name="hold" id="hm">' + holdOptions(c) + '</select></label>' +
-    '<label class="f" id="hnw"' + (c.holdMusic === 'custom' && !HOLD.some((h) => h[0] === c.holdName) ? '' : ' hidden') + '>שם המוזיקה בהמתנה בימות המשיח<input name="holdName" maxlength="60" dir="ltr" value="' + esc(c.holdMusic === 'custom' && !HOLD.some((h) => h[0] === c.holdName) ? c.holdName : '') + '"></label>' +
-    sw('holdContinue', c.holdContinue, 'להמשיך מאיפה שנעצרה', 'בכל שאלה בשיחה המוזיקה ממשיכה, ולא מתחילה מההתחלה') +
-    '</div><p class="hint">המוזיקה מוגדרת בשלוחה בימות המשיח. אחרי שינוי כאן מעתיקים שוב את ה-ext.ini שלמטה לשלוחה.</p>' +
-    '</div><div class="save-bar"><button class="btn primary">' + ic('check') + ' שמירה</button></div></form>' +
-
-    '<div class="card"><div class="card-h"><h3>' + ic('phone') + ' הגדרת השלוחה בימות המשיח</h3><button class="btn sm" id="cp">' + ic('copy') + ' העתקה</button></div><div class="card-b">' +
-    '<p class="hint" style="margin-top:0">יוצרים שלוחה חדשה ומדביקים ב-ext.ini שלה. כל השאר נקבע כאן בממשק.</p><pre id="ini">' + esc(ini) + '</pre>' +
-    '<div class="row"><button class="btn sm danger" id="rot">' + ic('reset') + ' החלפת מפתח הגישה</button><span class="hint" style="margin:0">אחרי החלפה צריך לעדכן את השלוחה בימות המשיח</span></div></div></div>' +
-
-    '<form id="pwf" class="card"><div class="card-h"><h3>' + ic('lock') + ' סיסמת הממשק</h3></div><div class="card-b"><div class="grid2">' +
-    '<label class="f">הסיסמה הנוכחית<input name="current" type="password" required autocomplete="current-password"></label>' +
-    '<label class="f">סיסמה חדשה<input name="next" type="password" required minlength="4" autocomplete="new-password"></label>' +
-    '</div><p class="hint">אחרי ההחלפה, כל מי שמחובר במכשיר אחר יתנתק.</p><button class="btn primary">' + ic('check') + ' החלפה</button></div></form>' +
-
-    '<div class="card"><div class="card-h"><h3>' + ic('trash') + ' מחיקת היסטוריה</h3></div><div class="card-b row"><span class="grow muted small">מוחק את כל השאלות והתשובות. המונים של כל הטלפונים מתאפסים.</span><button class="btn danger" id="wipe">מחיקת כל השיחות</button></div></div>';
-
-  drawMailSetup().catch(fail);
-  $('#yf').onsubmit = async (e) => {
-    e.preventDefault();
-    const btn = e.target.querySelector('button'); btn.disabled = true;
-    try { await api('yemot', { method: 'PUT', body: { token: $('#yt').value.trim() } }); toast('הטוקן נשמר ונבדק'); viewSetup().catch(fail); } catch (err) { fail(err); btn.disabled = false; }
-  };
-  if ($('#ydel')) $('#ydel').onclick = async () => {
-    if (!(await ask({ title: 'מחיקת הטוקן', text: 'במצב הקלטה, בלי טוקן השלוחה לא תוכל לענות.', ok: 'מחיקה', danger: true }))) return;
-    try { await api('yemot', { method: 'DELETE' }); toast('נמחק'); viewSetup().catch(fail); } catch (err) { fail(err); }
-  };
-  $('#gf').onsubmit = async (e) => {
-    e.preventDefault();
-    try { await api('gemini', { method: 'PUT', body: { key: $('#gk').value.trim() } }); toast('המפתח נשמר'); viewSetup().catch(fail); } catch (err) { fail(err); }
-  };
-  if ($('#gdel')) $('#gdel').onclick = async () => {
-    if (!(await ask({ title: 'מחיקת המפתח', text: 'בלי מפתח השלוחה לא תוכל לענות.', ok: 'מחיקה', danger: true }))) return;
-    try { await api('gemini', { method: 'DELETE' }); toast('נמחק'); viewSetup().catch(fail); } catch (err) { fail(err); }
-  };
+    sw('webSearch', c.webSearch, 'חיפוש באינטרנט', 'מזג אוויר, חדשות, שעות פתיחה. עולה בנפרד ב-Gemini מעבר למכסה החינמית') +
+    '</div><p class="hint">ההגדרות כאן הן לקו הטלפוני ולמיילים. לצ׳אט החופשי יש הגדרות משלו (בצ׳אט ← הגדרות).</p></div><div class="save-bar"><button class="btn primary">' + ic('check') + ' שמירה</button></div></form>';
   const loadModels = async (quiet) => {
     const btn = $('#mload'); btn.disabled = true;
     try {
       const list = await api('models');
-      const cur = $('#msel').value;
-      const ids = list.map((m) => m.id);
-      if (!ids.includes(cur)) list.unshift({ id: cur, name: 'הנוכחי' });
-      $('#msel').innerHTML = list.map((m) => '<option value="' + esc(m.id) + '"' + (m.id === cur ? ' selected' : '') + '>' + esc(m.id) + (m.name && m.name !== m.id ? ' · ' + esc(m.name) : '') + '</option>').join('');
-      $('#mhint').textContent = ids.length + ' מודלים זמינים במפתח. בוחרים ולוחצים שמירה';
+      const fill = (sel, cur, none) => {
+        const ids = list.map((x) => x.id);
+        const l = cur && !ids.includes(cur) ? [{ id: cur, name: 'הנוכחי' }].concat(list) : list;
+        sel.innerHTML = (none ? '<option value="">ללא</option>' : '') + l.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === cur ? ' selected' : '') + '>' + esc(x.id) + (x.name && x.name !== x.id ? ' · ' + esc(x.name) : '') + '</option>').join('');
+      };
+      fill($('#msel'), $('#msel').value, false);
+      fill($('#bsel'), $('#bsel').value, true);
+      $('#mhint').textContent = list.length + ' מודלים זמינים במפתח';
     } catch (err) { $('#mhint').textContent = err.message; if (!quiet) fail(err); }
     btn.disabled = false;
   };
   $('#mload').onclick = () => loadModels(false);
+  if (g.has_key) loadModels(true);
+  $('#fModel').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try { await saveCfg({ model: String(f.get('model') || '').trim(), backupModel: String(f.get('backupModel') || '').trim(), backupAfterSec: f.get('backupAfterSec'), timeoutSec: f.get('timeoutSec'), maxChars: f.get('maxChars'), temperature: f.get('temperature'), noThinking: f.has('noThinking'), history: f.has('history'), webSearch: f.has('webSearch') }); } catch (err) { fail(err); }
+  };
+}
+
+// ---- hearing the question, the voice of the answer, music on hold
+async function setupVoice() {
+  const [{ config: c }, voices, y] = await Promise.all([api('config'), api('voices'), api('yemot')]);
+  const vopt = (g, label) => '<optgroup label="' + label + '">' + voices.filter((v) => v.gender === g).map((v) => '<option value="' + esc(v.name) + '"' + (c.ttsVoice === v.name ? ' selected' : '') + '>' + esc(v.name + ' · ' + v.sound) + '</option>').join('') + '</optgroup>';
+  setupBody().innerHTML = '<form id="fVoice" class="card"><div class="card-h"><h3>' + ic('phone') + ' קבלת השאלה</h3></div><div class="card-b"><div class="grid2">' +
+    '<label class="f">איך מקבלים את השאלה<select name="listenMode" id="lm"><option value="record"' + (c.listenMode !== 'voice' ? ' selected' : '') + '>הקלטה ושליחה ל-Gemini (בלי יחידות)</option><option value="voice"' + (c.listenMode === 'voice' ? ' selected' : '') + '>זיהוי דיבור של ימות המשיח (עולה יחידות)</option></select></label>' +
+    '<label class="f">אורך שאלה מקסימלי (שניות)<input name="maxRecordSec" type="number" min="5" max="120" value="' + c.maxRecordSec + '"></label>' +
+    '<label class="f vonly">שפת הזיהוי<select name="lang">' + [['he-IL', 'עברית'], ['en-US', 'אנגלית'], ['ar-IL', 'ערבית'], ['ru-RU', 'רוסית'], ['fr-FR', 'צרפתית']].map(([v, t]) => '<option value="' + v + '"' + (c.lang === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
+    '<label class="f vonly">שקט שמסיים את השאלה (שניות)<input name="silenceSec" type="number" min="1" max="10" value="' + c.silenceSec + '"></label>' +
+    '</div><div class="grid2" style="margin-top:14px">' + sw('keepRecordings', c.keepRecordings, 'לשמור את הקלטות השאלות', 'נשמרות בימות המשיח (תיקייה aiq) ואפשר לשמוע אותן בשיחות. כבוי: נמחקות מיד') + '</div>' +
+    (y.has_token || c.listenMode === 'voice' ? '' : '<div class="note-box danger" style="margin-top:12px">' + ic('alert') + '<div>במצב הקלטה צריך חיבור לימות המשיח (בחיבורים).</div></div>') +
+    '</div>' +
+    '<div class="card-h" style="border-top:1px solid var(--line-2)"><h3>' + ic('chat') + ' הקול של התשובה</h3></div><div class="card-b"><div class="grid2">' +
+    '<label class="f">מי מקריא<select name="voice"><option value="yemot"' + (c.voice !== 'gemini' ? ' selected' : '') + '>ההקראה של ימות המשיח (מהיר)</option><option value="gemini"' + (c.voice === 'gemini' ? ' selected' : '') + '>קול טבעי של Gemini (כמה שניות יותר)</option></select></label>' +
+    '<label class="f">קול של Gemini<span class="row"><select name="ttsVoice" id="tv" class="grow">' + vopt('גבר', 'קולות גברים') + vopt('אישה', 'קולות נשים') + '</select><button type="button" class="btn sm" id="tplay" title="השמעה">' + ic('send') + '</button></span></label>' +
+    '<label class="f">מודל הקול<input name="ttsModel" dir="ltr" value="' + esc(c.ttsModel) + '"></label>' +
+    '</div><p class="hint">בקול של Gemini התשובה נוצרת כקובץ ועולה לימות המשיח. אם זה נכשל, ימות המשיח מקריאים את הטקסט.</p></div>' +
+    '<div class="card-h" style="border-top:1px solid var(--line-2)"><h3>' + ic('today') + ' מוזיקה בזמן שה-AI חושב</h3></div><div class="card-b"><div class="grid2">' +
+    '<label class="f">מה שומעים<select name="hold" id="hm">' + holdOptions(c) + '</select></label>' +
+    '<label class="f" id="hnw"' + (c.holdMusic === 'custom' && !HOLD.some((h) => h[0] === c.holdName) ? '' : ' hidden') + '>שם המוזיקה בימות המשיח<input name="holdName" maxlength="60" dir="ltr" value="' + esc(c.holdMusic === 'custom' && !HOLD.some((h) => h[0] === c.holdName) ? c.holdName : '') + '"></label>' +
+    sw('holdContinue', c.holdContinue, 'להמשיך מאיפה שנעצרה', 'בכל שאלה בשיחה המוזיקה ממשיכה ולא מתחילה מההתחלה') +
+    '</div><p class="hint">המוזיקה מוגדרת בשלוחה עצמה, והיא מתעדכנת שם אוטומטית בשמירה.</p></div>' +
+    '<div class="save-bar"><button class="btn primary">' + ic('check') + ' שמירה</button></div></form>';
+  const vonly = () => $$('.vonly').forEach((el) => { el.hidden = $('#lm').value !== 'voice'; });
+  $('#lm').onchange = vonly; vonly();
+  $('#hm').onchange = (e) => { $('#hnw').hidden = e.target.value !== 'other'; };
   $('#tplay').onclick = async () => {
     const btn = $('#tplay'); btn.disabled = true;
     try {
@@ -1368,34 +1412,54 @@ async function viewSetup() {
     } catch (err) { fail(err); }
     btn.disabled = false;
   };
-  $('#hm').onchange = (e) => { $('#hnw').hidden = e.target.value !== 'other'; };
-  if (g.has_key) loadModels(true);
-  $('#mf').onsubmit = async (e) => {
+  const holdKey = (x) => [x.holdMusic, x.holdName, !!x.holdContinue].join('|');
+  $('#fVoice').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      await api('config', { method: 'PUT', body: {
-        model: String(f.get('model') || '').trim(), maxChars: f.get('maxChars'), temperature: f.get('temperature'), timeoutSec: f.get('timeoutSec'), backupModel: String(f.get('backupModel') || '').trim(), backupAfterSec: f.get('backupAfterSec'),
-        noThinking: f.has('noThinking'), history: f.has('history'), webSearch: f.has('webSearch'), browse: f.get('browse'), keepRecordings: f.has('keepRecordings'), musicEnabled: f.has('musicEnabled'), musicPerDay: f.get('musicPerDay'), musicVocals: f.get('musicVocals'), lang: f.get('lang'), listenMode: f.get('listenMode'), silenceSec: f.get('silenceSec'), maxRecordSec: f.get('maxRecordSec'),
-voice: f.get('voice'), ttsVoice: f.get('ttsVoice'), ttsModel: String(f.get('ttsModel') || '').trim(),
-                ...holdValue(f.get('hold'), f.get('holdName')), holdContinue: f.has('holdContinue'),
-      } });
-      $('#ini').textContent = (await api('ini?link=' + encodeURIComponent(link))).ini;
-      toast('נשמר');
+      const saved = await saveCfg({ listenMode: f.get('listenMode'), maxRecordSec: f.get('maxRecordSec'), lang: f.get('lang'), silenceSec: f.get('silenceSec'), keepRecordings: f.has('keepRecordings'),
+        voice: f.get('voice'), ttsVoice: f.get('ttsVoice'), ttsModel: String(f.get('ttsModel') || '').trim(), ...holdValue(f.get('hold'), f.get('holdName')), holdContinue: f.has('holdContinue') });
+      if (holdKey(saved) !== holdKey(c)) {
+        try { await api('extension/apply', { method: 'POST', body: {} }); toast('נשמר, והמוזיקה עודכנה בשלוחה'); }
+        catch (err) { toast('נשמר. את השלוחה לא הצלחתי לעדכן: ' + err.message, true); }
+      }
+      Object.assign(c, saved);
     } catch (err) { fail(err); }
   };
-  $('#cp').onclick = () => navigator.clipboard.writeText($('#ini').textContent).then(() => toast('הועתק'), fail);
-  $('#rot').onclick = async () => {
-    if (!(await ask({ title: 'החלפת מפתח הגישה', text: 'השלוחה בימות המשיח תפסיק לעבוד עד שתעדכנו בה את המפתח החדש.', ok: 'החלפה', danger: true }))) return;
-    try { await api('setup/rotate', { method: 'POST' }); toast('המפתח הוחלף'); viewSetup().catch(fail); } catch (err) { fail(err); }
+}
+
+// ---- music, browsing, the chat page
+async function setupCreate() {
+  const { config: c } = await api('config');
+  setupBody().innerHTML = '<form id="fCreate" class="card"><div class="card-h"><h3>' + ic('today') + ' יצירת מוזיקה בשיחה</h3></div><div class="card-b"><div class="grid2">' +
+    sw('musicEnabled', c.musicEnabled, 'מתקשרים יכולים לבקש מוזיקה', 'נוצרת ברקע בערך דקה; אפשר לבקש צינתוק כשהיא מוכנה') +
+    '<label class="f">שירה<select name="musicVocals">' + [['both', 'קול גבר, וזמרת רק כשמבקשים'], ['male', 'קול גבר בלבד'], ['none', 'בלי שירה']].map(([v, t]) => '<option value="' + v + '"' + (c.musicVocals === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
+    '<label class="f">קטעים לטלפון ביום<input name="musicPerDay" type="number" min="0" max="100" value="' + c.musicPerDay + '"></label>' +
+    '</div></div><div class="card-h" style="border-top:1px solid var(--line-2)"><h3>' + ic('search') + ' גלישה באתרים</h3></div><div class="card-b"><div class="grid2">' +
+    '<label class="f">גלישה, כולל כניסה עם שם משתמש וסיסמה<select name="browse">' + [['admin', 'רק מטלפון של מנהל'], ['all', 'לכל המתקשרים'], ['off', 'כבוי']].map(([v, t]) => '<option value="' + v + '"' + (c.browse === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
+    '</div></div><div class="save-bar"><button class="btn primary">' + ic('check') + ' שמירה</button></div></form>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('spark') + ' צ׳אט AI ויצירת אודיו</h3></div><div class="card-b row" style="flex-wrap:wrap;gap:10px"><span class="grow muted small">שיחה חופשית עם AI ויצירת קטעי אודיו בקול של Gemini, בעמוד נפרד עם אותה כניסה.</span><a class="btn primary sm" href="chat" style="text-decoration:none">' + ic('spark') + ' פתיחת הצ׳אט</a></div></div>';
+  $('#fCreate').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try { await saveCfg({ musicEnabled: f.has('musicEnabled'), musicVocals: f.get('musicVocals'), musicPerDay: f.get('musicPerDay'), browse: f.get('browse') }); } catch (err) { fail(err); }
   };
+}
+
+// ---- password and history
+async function setupSec() {
+  setupBody().innerHTML = '<form id="pwf" class="card"><div class="card-h"><h3>' + ic('lock') + ' סיסמת הכניסה</h3></div><div class="card-b"><div class="grid2">' +
+    '<label class="f">הסיסמה הנוכחית<input name="current" type="password" required autocomplete="current-password"></label>' +
+    '<label class="f">סיסמה חדשה<input name="next" type="password" required minlength="4" autocomplete="new-password"></label>' +
+    '</div><p class="hint">אותה סיסמה לממשק הניהול ולצ׳אט. אחרי ההחלפה, מי שמחובר במכשיר אחר יתנתק.</p><button class="btn primary">' + ic('check') + ' החלפה</button></div></form>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('trash') + ' מחיקת היסטוריה</h3></div><div class="card-b row" style="flex-wrap:wrap;gap:10px"><span class="grow muted small">מוחק את כל השאלות והתשובות של הקו. המונים של כל הטלפונים מתאפסים. שיחות הצ׳אט לא נמחקות.</span><button class="btn danger" id="wipe">מחיקת כל השיחות</button></div></div>';
   $('#pwf').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     try { token = (await api('password', { method: 'POST', body: { current: f.get('current'), next: f.get('next') } })).token; store.set('ai_token', token); e.target.reset(); toast('הסיסמה הוחלפה'); } catch (err) { fail(err); }
   };
   $('#wipe').onclick = async () => {
-    if (!(await ask({ title: 'מחיקת כל השיחות', text: 'כל השאלות והתשובות יימחקו לצמיתות.', ok: 'מחיקת הכל', danger: true }))) return;
+    if (!(await ask({ title: 'מחיקת כל השיחות', text: 'כל השאלות והתשובות של הקו יימחקו לצמיתות.', ok: 'מחיקת הכל', danger: true }))) return;
     try { await api('messages?all=1', { method: 'DELETE' }); toast('נמחק'); } catch (err) { fail(err); }
   };
 }
