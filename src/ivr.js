@@ -28,7 +28,7 @@ export function tts(text) {
   return String(text ?? '').replace(/(\d)\.(\d)/g, '$1 נקודה $2').replace(/%/g, ' אחוז').split(/[.!?:;\n]+/).map(clean).filter(Boolean).map((t) => `t-${t}`);
 }
 /** Message parts: text (read by Yemot) or { file } (a recording in the system, played as is). */
-const msg = (lines) => lines.flatMap((l) => (l && typeof l === 'object' && l.file ? [`f-${l.file}`] : tts(l))).join('.');
+const msg = (lines) => lines.flatMap((l) => (l && typeof l === 'object' && l.file ? [`f-${l.file}`] : l && typeof l === 'object' && l.sys ? [`m-${l.sys}`] : tts(l))).join('.');
 const end = (lines) => { const s = msg(lines); return s ? `id_list_message=${s}&` : '&'; };
 /** Says the lines and hangs up. */
 const endCall = (lines) => { const s = msg(lines); return `${s ? `id_list_message=${s}&` : ''}go_to_folder=hangup`; };
@@ -375,7 +375,8 @@ async function after(c, n, row) {
   }
   const t = await tail(c, row);
   // With a Gemini voice the file already says what follows the answer
-  const files = (row.play || []).map((file) => ({ file }));
+  // several files in a row: a beep (Yemot's system message M1006) between them
+  const files = (row.play || []).flatMap((file, i) => (i ? [{ sys: '1006' }, { file }] : [{ file }]));
   // files to play and then another question: a keypress read, so a key stops the playing and goes on to the question
   if (files.length && t.kind === 'listen') return playList(c, n, [row.audio ? { file: row.audio } : row.answer, T.playKey, ...files]);
   const lines = [row.audio ? { file: row.audio } : row.answer, ...files, row.audio && row.spokenTail === t.text ? '' : t.text];

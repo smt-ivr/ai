@@ -327,7 +327,7 @@ test('the caller hears an earlier recording of theirs, and gets music made in th
   assert.match(await call(env, { ...base, ApiCallId: 'p0', q1: 'תשמיע לי מה ששאלתי', pl1: '5' }, f), /^read=t-לשאלה נוספת.*=q2,/);
   // several files in a row
   script = [{ functionCall: { name: 'play_file', args: { type: 'recording', id: mine } } }, { functionCall: { name: 'play_file', args: { type: 'recording', id: mine } } }, { text: 'הנה פעמיים.' }];
-  assert.match(await call(env, { ...base, ApiCallId: 'p1', q1: 'תשמיע פעמיים' }, f), /\.f-\/aiq\/old_1\.f-\/aiq\/old_1=pl1,/);
+  assert.match(await call(env, { ...base, ApiCallId: 'p1', q1: 'תשמיע פעמיים' }, f), /\.f-\/aiq\/old_1\.m-1006\.f-\/aiq\/old_1=pl1,/);
   assert.equal(replies[0].recordings[0].question, 'שאלה ישנה');
   await putSetting(env, 'cfg', JSON.stringify({ listenMode: 'voice' }));
   // someone else's recording is refused
@@ -355,7 +355,7 @@ test('every function declaration is well formed (each parameter has a name and a
     for (const [k, v] of Object.entries(d.parameters.properties)) {
       assert.match(k, /^[a-z_]+$/, `${d.name}: parameter name ${k}`);
       assert.ok(['STRING', 'INTEGER', 'BOOLEAN', 'NUMBER', 'ARRAY'].includes(v.type), `${d.name}.${k}: type ${v.type}`);
-      if (v.type === 'ARRAY') assert.equal(v.items.type, 'OBJECT');
+      if (v.type === 'ARRAY') assert.ok(['OBJECT', 'STRING', 'INTEGER'].includes(v.items.type), `${d.name}.${k}: items`);
     }
   }
   assert.ok(f.declarations.find((d) => d.name === 'set_settings').parameters.properties.voice.enum.includes('gemini'));
@@ -1132,7 +1132,7 @@ test('admin: clients with several systems, system rules, and drafts published or
   const s1 = (await req('POST', 'systems', { name: 'א', token: 'aaaa:pw1', rules: { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask' } })).data.id;
   const s2 = (await req('POST', 'systems', { name: 'ב', token: 'bbbb:pw1' })).data.id;
   const systems = (await req('GET', 'systems')).data;
-  assert.deepEqual(JSON.parse(systems.find((x) => x.id === s1).rules), { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask', systemMessages: true });
+  assert.deepEqual(JSON.parse(systems.find((x) => x.id === s1).rules), { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask', systemMessages: true, tzintuk: false });
   assert.equal((await req('PUT', 'phones/0501112222', { name: 'משה', system_ids: [s1, s2], emails: 'moshe@example.com' })).status, 200);
   assert.equal((await req('PUT', 'phones/0501113333', { name: 'אחר', emails: 'Moshe@example.com' })).status, 400); // an e-mail of one client only
   assert.equal((await req('PUT', 'phones/0501113333', { name: 'אחר', system_ids: [999] })).status, 400);
@@ -1681,4 +1681,40 @@ test('materials: a file sent by mail is kept by name and used by phone; texts ar
   assert.equal((await admin(env, 'POST', 'phones/0501230000/materials', { name: 'נוסח', text: 'שלום' }, token, y.fetchImpl)).status, 201);
   await fns.run('update_material', { id: +words.slice(4), delete: true });
   assert.equal((await fns.run('list_materials', {})).materials.length, 2);
+});
+
+test('tzintukim: work already over -> said now, no ring; a list of the client system only when allowed and confirmed; the admin sets e-mails and systems', async () => {
+  globalThis.__wav = await import('../src/wav.js');
+  const { env } = await setup();
+  await putSetting(env, 'yemot_token', 'own:pw');
+  const rung = [];
+  const f = async (url) => {
+    const u = new URL(url); const action = u.pathname.split('/').pop();
+    if (action === 'TzintukimListManagement') return new Response(JSON.stringify({ responseStatus: 'OK', lists: [{ listName: 'שיעורים', subscribers: 40 }], enteres: [{ phone: '0501230000' }] }));
+    if (action === 'RunTzintuk') { rung.push(Object.fromEntries(u.searchParams)); return new Response('{"responseStatus":"OK","callsCount":40}'); }
+    return new Response('{"responseStatus":"OK"}');
+  };
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, rules, created_at, updated_at) VALUES ('ס1', 'sys:pw', '', '', '{}', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, system_ids, created_at, updated_at) VALUES ('0501230000', 'לקוח', '1', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_media (phone, kind, prompt, status, path, at) VALUES ('0501230000', 'music', 'x', 'ready', '/aiq/m', ?)`).bind(Math.floor(Date.now() / 1000) - 20).run();
+  const { systemsFor } = await import('../src/files.js');
+  const fns = callFunctions(env, { cfg: { webSearch: false, musicEnabled: true }, phone: '0501230000', callId: 'c1', systems: await systemsFor(env, { phone: '0501230000' }), fetchImpl: f });
+  const r = await fns.run('ring_me_when_ready', { what: 'השיר' });
+  assert.equal(r.already_done, true);
+  assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM ai_notify`).first()).n, 0);
+  await assert.rejects(fns.run('list_tzintuk', {}), /לא מותר/);
+  await env.DB.prepare(`UPDATE ai_systems SET rules = '{"tzintuk":true}'`).run();
+  const fns2 = callFunctions(env, { cfg: { webSearch: false }, phone: '0501230000', callId: 'c1', systems: await systemsFor(env, { phone: '0501230000' }), fetchImpl: f });
+  assert.deepEqual((await fns2.run('list_tzintuk', {})).lists, [{ name: 'שיעורים', subscribers: 40 }]);
+  assert.equal((await fns2.run('list_tzintuk', { list: 'שיעורים' })).needs_confirmation, true);
+  assert.equal(rung.length, 0);
+  assert.equal((await fns2.run('list_tzintuk', { list: 'שיעורים', confirmed: true })).sent, true);
+  assert.equal(rung[0].phones, 'tzl:שיעורים');
+  // the admin by phone: the client's e-mail and systems, and a tzintuk now
+  const adm = callFunctions(env, { cfg: { webSearch: false }, admin: true, phone: '0500000001', callId: 'c2', fetchImpl: f });
+  const s = await adm.run('set_phone', { phone: 'לקוח', add_email: 'Client@Example.com', systems: ['ס1'] });
+  assert.equal(s.emails, 'client@example.com');
+  assert.deepEqual(s.systems, ['ס1']);
+  assert.equal((await adm.run('send_tzintuk', { phone: '0501230000' })).sent, true);
+  assert.equal(rung[1].phones, 'tzl:0501230000');
 });

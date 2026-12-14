@@ -1334,9 +1334,9 @@ const SVIA = { email: 'מייל', phone: 'טלפון', admin: 'ממשק' };
 // each kind of action: its name, icon and color
 const ACT = {
   upload: ['הועלה', 'send', 'ok'], draft: ['נוצרה טיוטה', 'chat', 'gold'], discard: ['טיוטה בוטלה', 'x', ''], error: ['נכשל', 'alert', 'danger'],
-  list: ['צפייה בשלוחה', 'search', ''], check: ['בדיקה לפני העלאה', 'shield', ''], play: ['השמעה מהמערכת', 'phone', ''],
+  list: ['צפייה בשלוחה', 'search', ''], tzintuk: ['צינתוק לרשימה', 'bell', 'gold'], check: ['בדיקה לפני העלאה', 'shield', ''], play: ['השמעה מהמערכת', 'phone', ''],
 };
-const ACT_KINDS = [['', 'הכל'], ['upload', 'העלאות'], ['draft', 'טיוטות'], ['error', 'כשלונות'], ['look', 'צפיות והשמעות']];
+const ACT_KINDS = [['', 'הכל'], ['upload', 'העלאות'], ['draft', 'טיוטות'], ['error', 'כשלונות'], ['look', 'צפיות והשמעות'], ['tzintuk', 'צינתוקים']];
 
 /** One line of the activity log, in words. */
 function actWhat(a) {
@@ -1478,6 +1478,7 @@ function openSystem(x) {
     '<label class="f">חסום תמיד (שלוחה או קובץ, שורה לכל אחד)<textarea name="deny" rows="4" dir="ltr" placeholder="/M1000\n9/*">' + esc((r.deny || []).join('\n')) + '</textarea></label>' +
     '<label class="f">קובץ קיים באותו שם<select name="overwrite">' + OVERWRITE.map(([k, t]) => '<option value="' + k + '"' + ((r.overwrite || 'ask') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
     sw('systemMessages', r.systemMessages !== false, 'מותר להעלות הודעות מערכת', 'קבצי M, למשל M0000 (הפתיח של השלוחה)') +
+    sw('tzintuk', r.tzintuk === true, 'מותר ללקוחות להוציא צינתוקים', 'לרשימות הצינתוקים של המערכת, רק אחרי שהלקוח אישר בשיחה') +
     '</div><p class="hint"><span dir="ltr">/</span> היא השלוחה הראשית. <span dir="ltr">*</span> פירושו כל דבר: <span dir="ltr">4/*</span> הוא כל השלוחות שבתוך 4, ו-<span dir="ltr">*/M1000</span> הוא M1000 בכל שלוחה. כלל חסימה הוא סופי: לא עוקפים אותו גם כשמבקשים.</p>' +
     '<p class="hint">הטוקן נבדק מול ימות המשיח לפני השמירה.</p><p class="err" id="serr"></p></form>',
     '<button class="btn primary" id="ssave">' + ic('check') + ' שמירה ובדיקה</button>' + (x ? '<button class="btn danger" id="sdel">' + ic('trash') + ' ניתוק המערכת</button>' : ''));
@@ -1487,7 +1488,7 @@ function openSystem(x) {
     const btn = $('#ssave'); btn.disabled = true;
     try {
       await api(x ? 'systems/' + x.id : 'systems', { method: x ? 'PUT' : 'POST', body: { name: f.get('name'), token: f.get('token'),
-        rules: { allow: lines(f.get('allow')), deny: lines(f.get('deny')), overwrite: f.get('overwrite'), systemMessages: f.has('systemMessages') } } });
+        rules: { allow: lines(f.get('allow')), deny: lines(f.get('deny')), overwrite: f.get('overwrite'), systemMessages: f.has('systemMessages'), tzintuk: f.has('tzintuk') } } });
       d.close(); toast('נשמר'); viewSystems().catch(fail);
     } catch (e) { $('#serr').textContent = e.message; btn.disabled = false; }
   };

@@ -8,7 +8,7 @@ import { download, remove, upload, yemotToken } from './yemot.js';
 const API = 'https://www.call2all.co.il/ym/api/';
 
 // ------------------------------------------------------------------ the rules of a system
-export const DEFAULT_RULES = { allow: [], deny: [], overwrite: 'ask', systemMessages: true };
+export const DEFAULT_RULES = { allow: [], deny: [], overwrite: 'ask', systemMessages: true, tzintuk: false };
 
 export function cleanRules(r = {}) {
   const list = (v) => (Array.isArray(v) ? v : String(v ?? '').split(/[\n,;]+/)).map((x) => String(x).trim()).filter(Boolean).slice(0, 100);
@@ -17,6 +17,7 @@ export function cleanRules(r = {}) {
     deny: list(r.deny),
     overwrite: ['ask', 'never', 'allow'].includes(r.overwrite) ? r.overwrite : DEFAULT_RULES.overwrite,
     systemMessages: typeof r.systemMessages === 'boolean' ? r.systemMessages : DEFAULT_RULES.systemMessages,
+    tzintuk: r.tzintuk === true,
   };
 }
 export function rulesOfSystem(system) {

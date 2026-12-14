@@ -43,6 +43,19 @@ export async function phoneLists(token, fetchImpl = fetch) {
   return out;
 }
 
+/** All the tzintuk lists of a system: [{ name, subscribers }]. */
+export async function systemLists(token, fetchImpl = fetch) {
+  const d = await api('TzintukimListManagement', { token, action: 'getlists' }, fetchImpl);
+  if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || 'לא הצלחתי לקרוא את רשימות הצינתוקים'}`);
+  return (d.lists || []).map((l) => ({ name: String(l.listName), subscribers: +l.subscribers || 0 }));
+}
+/** A free tzintuk to everyone on a list of the system. */
+export async function listTzintuk(token, list, fetchImpl = fetch) {
+  const d = await api('RunTzintuk', { token, phones: `tzl:${list}`, TzintukTimeOut: '9' }, fetchImpl);
+  if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || 'הצינתוק לא נשלח'}`);
+  return d;
+}
+
 /** When the phone joined (or left) its list, from the list's log: { joined, left } as 'date time' text. */
 export async function listDates(token, phone, fetchImpl = fetch) {
   const d = await api('TzintukimListManagement', { token, action: 'getLogList', TzintukimList: phone }, fetchImpl);

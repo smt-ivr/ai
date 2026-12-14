@@ -9,7 +9,8 @@ import { addMaterial, getMaterial, keepAudio, listMaterials } from './files.js';
 import { cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav } from './wav.js';
-import { askToRing, ringIfAsked } from './tzintuk.js';
+import { aiExtension, askToRing, isRegistered, ringIfAsked, sendTzintuk, tzintukCaller, systemLists, listTzintuk } from './tzintuk.js';
+import { clientSystemIds } from './files.js';
 import { base64, remove } from './yemot.js';
 import { blockedBy, discardDrafts, draftForPlay, existing, folderInfo, fullPath, pendingDrafts, publishDrafts, rulesOfSystem } from './drafts.js';
 import { session, yemotToken } from './yemot.js';
@@ -83,11 +84,16 @@ export const DECLARATIONS = [
         per_call: { type: 'INTEGER', description: 'כמה שאלות בשיחה (-1 כללי)' },
         music_per_day: { type: 'INTEGER', description: 'כמה קטעי מוזיקה ביום (0 אסור, -1 כללי)' },
         group: { type: 'STRING', description: 'שם הקבוצה לצרף אליה, או "ללא" כדי להוציא מקבוצה' },
+        emails: { type: 'STRING', description: 'כל כתובות המייל של הלקוח, מופרדות בפסיק (מחליף את הקיימות; ריק מוחק)' },
+        add_email: { type: 'STRING', description: 'הוספת כתובת מייל אחת לקיימות' },
+        systems: { type: 'ARRAY', items: { type: 'STRING' }, description: 'שמות המערכות שהלקוח יעבוד עליהן (מחליף את הקיימות)' },
       },
       required: ['phone'],
     },
   },
   { name: 'list_groups', description: 'רשימת הקבוצות: שם, כמה חברים, והגבלות.', parameters: { type: 'OBJECT', properties: {} } },
+  { name: 'send_tzintuk', description: 'צינתוק עכשיו (חינם) לטלפון, דרך רשימת הצינתוקים שלו. מענה והקשה על 1 מעבירים לשלוחת ה-AI. ריק = למתקשר עצמו.', parameters: { type: 'OBJECT', properties: { phone: { type: 'STRING', description: 'מספר או שם; ריק = המתקשר' } } } },
+  { name: 'list_systems', description: 'המערכות המחוברות ומי הלקוחות של כל אחת.', parameters: { type: 'OBJECT', properties: {} } },
   {
     name: 'set_group', description: 'יצירת קבוצה (אם אין קבוצה בשם הזה) או עדכון שלה. רק השדות שנשלחים משתנים. ערך -1 מחזיר שדה להגדרה הכללית.',
     parameters: {
@@ -198,6 +204,7 @@ export const FILE_NOTE = [
   'בלי name הקובץ מקבל את המספר הפנוי הבא בשלוחה. בחלוקה לחלקים כל חלק מקבל מספר משלו. זמנים כמו "דקה וחצי" המר לשניות (90).',
   'חומרים שמורים (list_materials, save_material, read_material, update_material): לכל לקוח יש מאגר חומרים שנשמר עד שמוחקים, משותף לטלפון ולמייל. כל קובץ שהלקוח שולח במייל, כל הקלטה וכל מוזיקת רקע שנוצרה נשמרים שם אוטומטית. כשהלקוח שולח או אומר טקסט שירצה בהמשך (מילים לשיר, נוסח הודעה) או מבקש "תשמור", שמור עם save_material בשם ברור. כשהוא מזכיר משהו בשם ("השיר ששלחתי", "המילים של הפתיח"), חפש ב-list_materials והשתמש ב-lib:<מספר> כמקור ב-audio_job (גם כמוזיקת רקע). לעולם אל תאמר שאין לך גישה למה שנשלח במייל: בדוק בחומרים.',
   'לפני שינוי קובץ שכבר הועלה (להגביר מוזיקה, להוסיף פתיח …) בדוק אותו ב-check_target: אם הוא הוכן כאן, made_by_us מראה מאילו מקורות (ההקלטה הנקייה והמוזיקה, lib:<מספר>). הכן מחדש מהמקורות, ולא תאמר שאי אפשר.',
+  'list_tzintuk: צינתוק לרשימת צינתוקים במערכת של הלקוח, אם המערכת מאפשרת. קודם בלי list כדי לראות את הרשימות, ואז שאל ושלח רק אחרי אישור מפורש.',
   'list_folder: רשימת הקבצים בשלוחה, כדי לדעת מה יש בה. כדי להשמיע למתקשר קובץ קיים במערכת (הודעה, שיעור), הפעל play_file מסוג ext עם path כמו 3/000.',
   'start_recording: כשהמתקשר רוצה להקליט עכשיו (הודעה, שיעור, ברכה) כדי להעלות לשלוחה. אחרי התשובה שלך הוא ישמע צליל, יקליט ויסיים בסולמית. כתוב רק משפט קצר כמו "הקליטו אחרי הצליל, ובסיום הקישו סולמית". אחרי ההקלטה היא נשמרת כ-take:<מספר>, ואז שאל לאיזו שלוחה להעלות ואם לערוך. אפשר להשמיע לו אותה עם play_file מסוג take.',
   'אם חסר פרט הכרחי (לאן להעלות, איזה קובץ), שאל במקום לנחש. אחרי הביצוע אמור בדיוק לאן הועלה כל קובץ.',
@@ -273,6 +280,10 @@ export const FILE_DECLARATIONS = [
   },
   { name: 'job_status', description: 'מצב העבודות האחרונות של המתקשר (האם עבודה ארוכה הסתיימה ומה הועלה).', parameters: { type: 'OBJECT', properties: {} } },
   {
+    name: 'list_tzintuk', description: 'צינתוק לרשימת צינתוקים במערכת של הלקוח (למשל להודיע למנויים שעלה שיעור). בלי list: מחזיר את הרשימות וכמה רשומים בכל אחת. השליחה רק אחרי שהלקוח אישר במפורש את הרשימה ואת כמות הרשומים (confirmed=true).',
+    parameters: { type: 'OBJECT', properties: { system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' }, list: { type: 'STRING', description: 'שם הרשימה' }, confirmed: { type: 'BOOLEAN', description: 'רק אחרי אישור מפורש' } } },
+  },
+  {
     name: 'list_materials', description: 'החומרים השמורים של הלקוח (נשמרים עד שמוחקים): קבצים ששלח במייל, הקלטות, מוזיקה שנוצרה, וטקסטים (מילים, נוסחים). כל אחד lib:<מספר>.',
     parameters: { type: 'OBJECT', properties: { q: { type: 'STRING', description: 'חיפוש לפי שם, הערה או טקסט (לא חובה)' } } },
   },
@@ -324,6 +335,18 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         return { system: sys.name, target: `/${fullPath(folder, file)}`, allowed: !blocked, blocked_reason: blocked || undefined, overwrite_rule: rulesOfSystem(sys).overwrite, ...(await existing(sys.token, folder, file, fetchImpl)),
           ...(made.length ? { made_by_us: made.map((d) => ({ draft: d.id, uploaded: d.done_at, how: (() => { try { return JSON.parse(d.params); } catch { return d.params; } })() })), made_note: 'הקובץ הזה הוכן כאן: how הם המקורות (source, sources, music.source). לשינוי (מוזיקה חזקה יותר, פתיח ארוך יותר …) ערוך מהמקורות האלה, לא מהקובץ הממוזג' } : {}) };
       }
+      if (name === 'list_tzintuk') {
+        const sys = pick(args.system);
+        if (!rulesOfSystem(sys).tzintuk) throw new Error(`במערכת ${sys.name} לא מותר להוציא צינתוקים דרך העוזר. המנהל יכול לאפשר זאת בהגדרות המערכת`);
+        const lists = await systemLists(sys.token, fetchImpl);
+        if (!args.list) return { system: sys.name, lists };
+        const l = lists.find((x) => x.name === String(args.list).trim());
+        if (!l) throw new Error(`אין רשימה בשם ${args.list}. יש: ${lists.map((x) => x.name).join(', ')}`);
+        if (args.confirmed !== true) return { needs_confirmation: true, system: sys.name, list: l.name, subscribers: l.subscribers, note: 'אמור לאיזו רשימה וכמה רשומים יקבלו צינתוק, ושאל אם לשלוח. שלח עם confirmed=true רק אחרי אישור מפורש' };
+        const r = await listTzintuk(sys.token, l.name, fetchImpl);
+        await sysLog(env, { system: sys, kind: 'tzintuk', detail: `רשימה ${l.name} (${l.subscribers} רשומים)`, via, who });
+        return { sent: true, system: sys.name, list: l.name, subscribers: l.subscribers, calls: r.callsCount ?? undefined };
+      }
       if (name === 'list_materials') {
         const rows = await listMaterials(env, phone || who, { q: args.q });
         return { materials: rows.map(materialView), note: rows.length ? 'בשימוש: source=lib:<מספר>. טקסט ארוך: read_material' : 'אין עדיין חומרים שמורים' };
@@ -369,9 +392,11 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         // music made for the job takes about a minute: in a call it runs after the reply
         if (isLong(args) && via === 'phone' && waitCtx?.waitUntil) {
           // when it ends, a tzintuk to the caller if they asked for one
+          const bg = (await run(env, `INSERT INTO ai_bg (phone, what, at) VALUES (?, ?, ?)`, who, `עבודה לשלוחה ${args.folder ?? ''}`, nowSec())).meta.last_row_id;
+          const over = () => run(env, `DELETE FROM ai_bg WHERE id = ? OR at < ?`, bg, nowSec() - 3600).catch(() => {});
           waitCtx.waitUntil(runJob(env, ctx, args)
-            .then((r) => ringIfAsked(env, who, `העבודה הסתיימה: ${r.drafts.map((d) => `טיוטה ${d.draft} ל-${d.target}`).join(', ')}, מחכה לשמיעה ולאישור`, fetchImpl))
-            .catch(async (e) => { await logFailedJob(env, ctx, args, e); await ringIfAsked(env, who, `העבודה נכשלה: ${e?.message || e}`, fetchImpl); }));
+            .then(async (r) => { await over(); await ringIfAsked(env, who, `העבודה הסתיימה: ${r.drafts.map((d) => `טיוטה ${d.draft} ל-${d.target}`).join(', ')}, מחכה לשמיעה ולאישור`, fetchImpl); })
+            .catch(async (e) => { await over(); await logFailedJob(env, ctx, args, e); await ringIfAsked(env, who, `העבודה נכשלה: ${e?.message || e}`, fetchImpl); }));
           return { started: true, note: 'העבודה רצה ברקע ותסתיים בעוד כדקה. אפשר לבדוק עם job_status' };
         }
         try { return { done: true, ...(await runJob(env, ctx, args)) }; } catch (e) { await logFailedJob(env, ctx, args, e); throw e; }
@@ -435,6 +460,7 @@ const EXTRA_DECLARATIONS = [
       path: { type: 'STRING', description: 'ל-ext: שלוחה/קובץ, למשל 1/1/005 או M0000' },
       system: { type: 'STRING', description: 'ל-ext: שם המערכת, כשיש כמה' },
       message: { type: 'STRING', description: 'משפט קצר לגוף המייל (לא חובה)' },
+      to: { type: 'STRING', description: 'רק למנהל: כתובת מייל אחרת, או שם או טלפון של לקוח (נשלח למיילים שלו). ריק = למייל של המתקשר' },
     }, required: ['type'] },
   },
 ];
@@ -512,7 +538,7 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
   };
   // limited to topics: no web search, browsing or music (the tools that lead elsewhere)
   const canBrowse = !limited && !!callId && (cfg.browse === 'all' || (cfg.browse === 'admin' && admin));
-  const adm = admin ? adminFunctions(env, phone) : null;
+  const adm = admin ? adminFunctions(env, phone, fetchImpl) : null;
   const real = canBrowse && hasBrowser(env);
   const declarations0 = [...(files ? files.declarations : []), ...(canBrowse ? [real ? REAL_BROWSER_DECLARATION : BROWSE_DECLARATION] : []), ...CALL_DECLARATIONS.filter((d) => (conv || !/_conversation/.test(d.name) || d.name === 'new_conversation') && (!['web_search', 'read_url'].includes(d.name) || (cfg.webSearch && !limited)) && (d.name !== 'create_music' || (cfg.musicEnabled && !limited))), ...(adm ? adm.declarations : [])];
   const declarations = [...declarations0, ...EXTRA_DECLARATIONS, MY_REPORTS_DECLARATION, ...(!mail && callId ? [RING_DECLARATION] : []), ...(admin ? ADMIN_REPORT_DECLARATIONS : [])]
@@ -532,7 +558,16 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
       if (name === 'send_file_email' || (mail && name === 'play_file')) {
         const f = await fileBytes(args);
         if (mail) { state.attachments.push(f); return { attached_to_the_reply: f.filename }; }
-        const to = admin && args.to ? [String(args.to).trim().toLowerCase()] : emails;
+        let to = emails;
+        if (admin && args.to) {
+          const t = String(args.to).trim();
+          if (/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(t)) to = [t.toLowerCase()];
+          else {
+            const p = await getPhone(env, await who(env, t));
+            to = String(p?.emails || '').split(/[\s,;]+/).filter(Boolean);
+            if (!to.length) throw new Error(`ל${p?.name || t} לא מוגדר מייל`);
+          }
+        }
         if (!to.length) throw new Error('ללקוח הזה לא מוגדר מייל (בממשק הניהול, בלשונית לקוחות)');
         for (const addr of to) {
           await sendMail(env, { to: addr, subject: `הקובץ שביקשת: ${f.filename}`, html: cardHtml('הקובץ שביקשת', [['קובץ', f.filename]], args.message || 'מצורף הקובץ שביקשת בשיחה.'), text: args.message || 'מצורף הקובץ שביקשת בשיחה.', attachments: [{ filename: f.filename, content: base64(f.bytes) }] });
@@ -541,6 +576,17 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
       }
       if (name === 'ring_me_when_ready') {
         if (mail || !callId) throw new Error('צינתוק אפשר לבקש רק בשיחה');
+        // the work may already be over (music is often ready in a few seconds): then say so now, no ring
+        const running = (await first(env, `SELECT (SELECT COUNT(*) FROM ai_media WHERE phone = ? AND status = 'pending' AND at > ?) + (SELECT COUNT(*) FROM ai_bg WHERE phone = ? AND at > ?) AS n`, phone, nowSec() - 900, phone, nowSec() - 900)).n;
+        if (!running) {
+          const since = nowSec() - 900;
+          const music = await all(env, `SELECT id, status FROM ai_media WHERE phone = ? AND at > ? ORDER BY id DESC LIMIT 3`, phone, since);
+          const jobs = await all(env, `SELECT status, result FROM ai_jobs WHERE who = ? AND at > ? ORDER BY id DESC LIMIT 3`, phone, since);
+          if (music.length || jobs.length) {
+            return { already_done: true, music: music.map((m) => ({ id: m.id, status: m.status === 'ready' ? 'מוכן' : 'נכשל' })), jobs: jobs.map((j) => ({ status: j.status, result: String(j.result).slice(0, 160) })),
+              note: 'העבודה כבר הסתיימה, ולכן אין צורך בצינתוק: אמור זאת עכשיו והצע להשמיע (play_file). אל תבטיח צינתוק.' };
+          }
+        }
         const r = await askToRing(env, { phone, what: args.what, callId, fetchImpl });
         if (r.register) { state.goTo = r.register; return { needs_registration: true, note: 'אמור בקצרה: כדי לקבל צינתוק צריך להירשם פעם אחת. מיד הוא יועבר לרישום, יקיש 1 להצטרפות, ויחזור לכאן אוטומטית. אחרי זה יקבל צינתוק כשהעבודה תסתיים.' }; }
         return { will_ring: true, note: 'אמור שכשזה יסתיים הוא יקבל צינתוק, ואפשר לנתק. כשיענה לצינתוק ויקיש 1 הוא יגיע לכאן.' };
@@ -624,7 +670,7 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
 }
 
 
-export function adminFunctions(env, by) {
+export function adminFunctions(env, by, fetchImpl = fetch) {
   const run_ = {
     async get_settings() {
       const c = await getConfig(env);
@@ -680,8 +726,24 @@ export function adminFunctions(env, by) {
         ON CONFLICT(phone) DO UPDATE SET name = excluded.name, status = excluded.status, max_q = excluded.max_q, per = excluded.per, per_call = excluded.per_call,
           music_per_day = excluded.music_per_day, group_id = excluded.group_id, updated_at = excluded.updated_at`,
       phone, String(a.name ?? row.name ?? '').slice(0, 80), status, maxQ, per, perCall, music, groupId, t, t);
+      if (a.emails !== undefined || a.add_email) {
+        const cur = String(row.emails || '').split(/[\s,;]+/).filter(Boolean);
+        const list = [...new Set((a.emails !== undefined ? String(a.emails).split(/[\s,;]+/) : [...cur, a.add_email]).map((e) => String(e).trim().toLowerCase()).filter(Boolean))];
+        for (const e of list) {
+          if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(e)) throw new Error(`כתובת מייל לא תקינה: ${e}`);
+          const other = await first(env, `SELECT name, phone FROM ai_phones WHERE phone != ? AND (', ' || lower(emails) || ',') LIKE ?`, phone, `%, ${e},%`);
+          if (other) throw new Error(`הכתובת ${e} כבר שייכת ל${other.name || other.phone}`);
+        }
+        await run(env, `UPDATE ai_phones SET emails = ? WHERE phone = ?`, list.join(', '), phone);
+      }
+      if (Array.isArray(a.systems)) {
+        const all_ = await all(env, `SELECT id, name FROM ai_systems`);
+        const ids = a.systems.map((n) => { const s = all_.find((x) => x.name === String(n).trim()) || all_.filter((x) => x.name.includes(String(n).trim()))[0]; if (!s) throw new Error(`אין מערכת בשם ${n}. יש: ${all_.map((x) => x.name).join(', ')}`); return s.id; });
+        await run(env, `UPDATE ai_phones SET system_ids = ? WHERE phone = ?`, [...new Set(ids)].join(', '), phone);
+      }
       console.log('[ivr-ai] admin by phone', by, 'set_phone', JSON.stringify(a));
-      return { done: true, ...(await phoneInfo(env, await getConfig(env), phone)) };
+      const after = await getPhone(env, phone);
+      return { done: true, ...(await phoneInfo(env, await getConfig(env), phone)), emails: after?.emails || '', systems: (await all(env, `SELECT name FROM ai_systems WHERE (', ' || ? || ',') LIKE ('%, ' || id || ',%')`, after?.system_ids || '')).map((s) => s.name) };
     },
     async add_user(a) {
       const phone = phoneArg(a.phone);
@@ -724,6 +786,20 @@ export function adminFunctions(env, by) {
       const g = await groupByName(env, name);
       await run(env, `UPDATE ai_groups SET reset_at = ? WHERE id = ?`, nowSec(), g.id);
       return { done: true, group: g.name };
+    },
+    async send_tzintuk({ phone } = {}) {
+      const p = phone ? await who(env, phone) : by;
+      const token = await yemotToken(env);
+      if (!token) throw new Error('לשלוחת ה-AI לא הוגדר טוקן של ימות המשיח');
+      if (!(await isRegistered(token, p, fetchImpl))) return { sent: false, note: `${p} לא רשום לרשימת הצינתוקים שלו. הוא נרשם כשהוא מבקש צינתוק בשיחה (פעם אחת), או בלשונית צינתוקים בממשק` };
+      await sendTzintuk(token, p, await aiExtension(env), fetchImpl, await tzintukCaller(env));
+      console.log('[ivr-ai] admin by phone', by, 'tzintuk', p);
+      return { sent: true, phone: p };
+    },
+    async list_systems() {
+      const systems = await all(env, `SELECT id, name, rules FROM ai_systems ORDER BY name`);
+      const clients = await all(env, `SELECT phone, name, system_ids FROM ai_phones WHERE system_ids IS NOT NULL AND system_ids != ''`);
+      return { systems: systems.map((s) => ({ name: s.name, rules: rulesOfSystem(s), clients: clients.filter((c) => clientSystemIds(c).includes(s.id)).map((c) => c.name || c.phone) })) };
     },
     async reset_phone_counter({ phone }) {
       const p = await who(env, phone);
