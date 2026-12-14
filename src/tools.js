@@ -6,7 +6,7 @@ import { describeAudio, readUrl, searchWeb, VOICES } from './gemini.js';
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
 import { addMaterial, getMaterial, keepAudio, listMaterials } from './files.js';
-import { cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
+import { checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
 import { aiExtension, askToRing, isRegistered, ringIfAsked, sendTzintuk, tzintukCaller, systemLists, listTzintuk } from './tzintuk.js';
@@ -212,6 +212,7 @@ export const FILE_NOTE = [
   'הקראה: מקור say:<טקסט> הופך טקסט לדיבור בקול של ה-AI (בחירת קול: tts_voice), וגם lib:<מספר> של חומר טקסט מוקרא. כך אפשר להכין הודעה מוקראת, או להוסיף משפט מוקרא לפני הקלטה. לפני הטקסט אפשר לכתוב סגנון, למשל "בשמחה ובקצב איטי:". הראה למשתמש את הנוסח לפני שמכינים.',
   'describe_file: מה נאמר בקובץ (תמלול, סיכום, או שאלה עליו). השתמש בזה לפני עריכה לפי מילים, כדי לדעת מה בדיוק נאמר, או כשהמשתמש שואל מה יש בקובץ.',
   'השלוחה חייבת להיות קיימת: אם audio_job אומר שהשלוחה לא קיימת, אל תנחש ואל תיצור לבד. שאל את המשתמש לאיזו שלוחה התכוון, ורק כשהוא אומר במפורש שרוצים שלוחה חדשה הפעל עם new_folder=true. מספר כמו "ארבע אחת" הוא 41.',
+  'מספרי הקלטות, טיוטות וחומרים: השתמש רק במספר שמופיע ברשימות שקיבלת, לעולם אל תנחש מספר. להקלטה האחרונה של המתקשר אפשר take:last.',
   'אם חסר פרט הכרחי (לאן להעלות, איזה קובץ), שאל במקום לנחש. אחרי הביצוע אמור בדיוק לאן הועלה כל קובץ.',
 ].join('\n');
 
@@ -414,6 +415,7 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         return { seconds: Math.round(lengthOf(a)), text };
       }
       if (name === 'audio_job') {
+        await checkRefs(env, ctx, args); // a wrong number is told now, not after a minute in the background
         // music made for the job takes about a minute: in a call it runs after the reply
         if (isLong(args) && via === 'phone' && waitCtx?.waitUntil) {
           // when it ends, a tzintuk to the caller if they asked for one

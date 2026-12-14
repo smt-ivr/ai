@@ -416,6 +416,7 @@ export async function clientFiles(env, phone, { callId = null, hasSystem = true 
   if (drafts.length) lines.push(`טיוטות שמחכות להחלטה (עוד לא הועלו), מהחדשה: ${drafts.map((d) => `טיוטה ${d.id} ל-${d.system} /${d.target_folder ? `${d.target_folder}/` : ''}${d.target_file} (${d.seconds ?? '?'} שנ׳, נוצרה ${hhmm(d.at)})`).join(', ')}.`);
   const takes = await recentTakes(env, phone, 5);
   if (takes.length) lines.push(`הקלטות וקבצים של הלקוח (מהחדש): ${takes.map((t) => `take:${t.id} (${String(t.call_id).startsWith('mail:') ? 'קובץ ששלח במייל' : t.call_id === callId ? 'הוקלט בשיחה הזו' : 'הוקלט בטלפון'}, ${hhmm(t.at)})`).join(', ')}.`);
+  if (takes[0] && callId && takes[0].call_id === callId) lines.push(`ההקלטה האחרונה שהוקלטה בשיחה הזו היא take:${takes[0].id}. כשמדברים על "ההקלטה" או "מה שהקלטתי", זו היא.`);
   const mats = await all(env, `SELECT id, kind, name, origin, at FROM ai_library WHERE phone = ? ORDER BY id DESC LIMIT 15`, phone).catch(() => []);
   if (mats.length) lines.push(`החומרים השמורים של הלקוח (מהחדש; הכל בכלי list_materials): ${mats.map((m) => `lib:${m.id} "${m.name}" (${m.kind === 'text' ? 'טקסט' : 'שמע'}${m.origin === 'mail' ? ', נשלח במייל' : ''}, ${hhmm(m.at)})`).join(', ')}.`);
   const jobs = await all(env, `SELECT id, status, request, result, at FROM ai_jobs WHERE who = ? AND at > ? ORDER BY id DESC LIMIT 5`, phone, nowSec() - 3600);

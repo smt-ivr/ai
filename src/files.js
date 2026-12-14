@@ -113,6 +113,29 @@ async function spoken(env, ctx, text) {
   return parseWav(bytes);
 }
 
+/** A take of the caller (take:last = the newest); a wrong number tells which takes there are. */
+async function takeRow(env, ctx, id) {
+  const mine = String(ctx.phone || ctx.who || '');
+  const row = /^last$/i.test(id) ? await first(env, `SELECT * FROM ai_takes WHERE phone = ? ORDER BY id DESC LIMIT 1`, mine) : await first(env, `SELECT * FROM ai_takes WHERE id = ?`, Number(id));
+  if (row && (ctx.admin || row.phone === mine)) return row;
+  const have = mine ? await recentTakes(env, mine, 5) : [];
+  throw new Error(`ההקלטה take:${id} לא נמצאה. ${have.length ? `ההקלטות של הלקוח: ${have.map((t) => `take:${t.id}`).join(', ')} (האחרונה: take:${have[0].id}, אפשר גם take:last). השתמש רק במספר מהרשימה.` : 'אין ללקוח הקלטות.'}`);
+}
+
+/** Every take / draft / material named in a job exists and is the client's: checked before a long job starts. */
+export async function checkRefs(env, ctx, params) {
+  const refs = [params.source, ...(params.sources || []), params.music?.source, ...[...(params.insert || []), ...(params.replace || [])].map((x) => x?.source)];
+  for (const r of refs.map((x) => String(x ?? '').trim()).filter(Boolean)) {
+    let m;
+    if ((m = /^take:(\d+|last)$/i.exec(r))) await takeRow(env, ctx, m[1]);
+    else if ((m = /^lib:(\d+)$/i.exec(r))) await getMaterial(env, ctx, m[1]);
+    else if ((m = /^draft:(\d+)$/i.exec(r))) {
+      const row = await first(env, `SELECT who FROM ai_drafts WHERE id = ?`, Number(m[1]));
+      if (!row || (!ctx.admin && row.who !== ctx.who && row.who !== ctx.phone)) throw new Error(`טיוטה ${m[1]} לא נמצאה`);
+    }
+  }
+}
+
 /** Does the folder exist in the system? null when it could not be checked. */
 async function folderExists(token, folder, fetchImpl = fetch) {
   if (!folder) return true;
@@ -157,9 +180,8 @@ export async function source(env, ctx, ref, { background = false } = {}) {
     if (!/^[\w\-]{1,60}$/.test(file)) throw new Error(`שם קובץ לא תקין: ${file}`);
     return parseWav(new Uint8Array(await download(ctx.system.token, `/${folder ? `${folder}/` : ''}${file}.wav`, ctx.fetchImpl)));
   }
-  if ((m = /^take:(\d+)$/i.exec(r))) {
-    const row = await first(env, `SELECT * FROM ai_takes WHERE id = ?`, Number(m[1]));
-    if (!row || (!ctx.admin && row.phone !== ctx.phone)) throw new Error('ההקלטה לא נמצאה');
+  if ((m = /^take:(\d+|last)$/i.exec(r))) {
+    const row = await takeRow(env, ctx, m[1]);
     return parseWav(new Uint8Array(await download(await yemotToken(env), `${row.path}.wav`, ctx.fetchImpl)));
   }
   if ((m = /^draft:(\d+)$/i.exec(r))) {

@@ -8,7 +8,7 @@ import { AiError, ask, listModels, pickVoice, speak, systemText, VOICE_INFO } fr
 import { checkToken as checkYemot, download, remove, upload, yemotToken, YemotError } from './yemot.js';
 import { closeBrowser } from './browser.js';
 import { cleanRules, discardDrafts, draftAudio, publishDrafts } from './drafts.js';
-import { addMaterial, clientSystemIds, listMaterials } from './files.js';
+import { addMaterial, clientSystemIds, listMaterials, systemsFor } from './files.js';
 import { adminEmails, answerReport, cardHtml, closeReport, listReports, sendMail } from './reports.js';
 import { blockMail, mailGuardList, unblockMail } from './mailguard.js';
 import { listDates, phoneLists } from './tzintuk.js';
@@ -18,6 +18,15 @@ import { ADMIN_NOTE, CALL_NOTE, callFunctions, priorityNote, userNote } from './
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
 const body = (req) => req.json().catch(() => ({}));
+
+/** The AI's tools for a client, as in a call of theirs (no call: nothing is played, no ring). */
+async function toolsAs(env, rawPhone, asAdmin, ctx) {
+  const phone = rawPhone ? phoneParam(String(rawPhone)) : null;
+  const cfg = await getConfig(env);
+  const rules = await rulesOf(env, cfg, phone);
+  const systems = phone ? await systemsFor(env, { phone }) : [];
+  return callFunctions(env, { cfg, key: await geminiKey(env), admin: asAdmin || rules.admin, phone: phone || 'admin', ctx: ctx.ctx, systems, via: 'admin', who: phone || 'admin', fetchImpl: ctx.fetchImpl });
+}
 
 function phoneParam(raw) {
   const p = normalizePhone(decodeURIComponent(raw));
@@ -569,6 +578,19 @@ const ROUTES = [
 
   // Try a question from the page, with the instructions of a phone (or the general ones).
   // the test conversation ended ("new conversation" on the page): close its browser and forget its logins
+  // the AI's tools, run by hand: as a client (its systems and permissions) or as the admin
+  ['GET', /^tools$/, async (env, req, url, m, ctx) => json({ declarations: (await toolsAs(env, url.searchParams.get('phone'), url.searchParams.get('admin') === '1', ctx)).declarations })],
+  ['POST', /^tools\/run$/, async (env, req, url, m, ctx) => {
+    const b = await body(req);
+    const fns = await toolsAs(env, b.phone, b.admin === true, ctx);
+    const name = String(b.name ?? '');
+    if (!fns.declarations.some((d) => d.name === name)) throw new HttpError(400, `אין כלי בשם ${name} ללקוח הזה`);
+    const t0 = Date.now();
+    try {
+      const result = await fns.run(name, b.args && typeof b.args === 'object' ? b.args : {});
+      return json({ ok: true, result, ms: Date.now() - t0, play: fns.state.play });
+    } catch (e) { return json({ ok: false, error: String(e?.message || e), ms: Date.now() - t0 }); }
+  }],
   ['POST', /^test\/end$/, async (env, req) => {
     const session = String((await body(req)).session ?? '');
     if (/^[\w-]{4,40}$/.test(session)) { await closeBrowser(env, `test-${session}`).catch(() => {}); await forgetJar(env, `test-${session}`); }

@@ -1754,3 +1754,24 @@ test('tzintukim: work already over -> said now, no ring; a list of the client sy
   assert.equal((await adm.run('send_tzintuk', { phone: '0501230000' })).sent, true);
   assert.equal(rung[1].phones, 'tzl:0501230000');
 });
+
+test('the tool runner: the admin runs a client tool by hand; a wrong take number lists the real ones', async () => {
+  globalThis.__wav = await import('../src/wav.js');
+  const { env } = await setup();
+  const token = await loginToken(env);
+  const y = fakeYemot();
+  await putSetting(env, 'yemot_token', '0770000000:pw');
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, created_at, updated_at) VALUES ('בית', '0770000000:pw', '', '', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, system_ids, created_at, updated_at) VALUES ('0507771111', '1', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_takes (phone, call_id, q_name, path, at) VALUES ('0507771111', 'c1', 'q2', '/3/007', 1)`).run();
+  const call = (method, path, body) => handleAdmin(new Request('https://x/api/' + path, { method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }), env, path.split('?')[0], { fetchImpl: y.fetchImpl });
+  const d = await (await call('GET', 'tools?phone=0507771111')).json();
+  assert.ok(d.declarations.some((x) => x.name === 'audio_job'));
+  const listed = await (await call('POST', 'tools/run', { phone: '0507771111', name: 'list_folder', args: { folder: '3' } })).json();
+  assert.equal(listed.ok, true);
+  assert.deepEqual(listed.result.files.map((x) => x.name), ['000.wav', '007.wav']);
+  const bad = await (await call('POST', 'tools/run', { phone: '0507771111', name: 'audio_job', args: { source: 'take:99', folder: '3' } })).json();
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /take:1/);
+  assert.equal((await call('POST', 'tools/run', { phone: '0507771111', name: 'no_such', args: {} })).status, 400);
+});

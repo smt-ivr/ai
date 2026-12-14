@@ -1297,8 +1297,15 @@ async function viewTest() {
     '<label class="row small muted">בתור הטלפון<input id="tph" dir="ltr" inputmode="tel" placeholder="כללי" style="width:140px" value="' + esc(store.get('ai_test_phone') || '') + '"></label>' +
     '<button class="btn sm" id="tclear">' + ic('reset') + ' שיחה חדשה</button></div><div class="card-b"><div class="chat" id="chat"></div>' +
     '<form id="tf" class="row"><input id="tq" class="grow" placeholder="השאלה, כמו שהמתקשר היה אומר אותה" autocomplete="off"><button class="btn primary">' + ic('send') + ' שליחה</button></form>' +
-    '<p class="hint">הבדיקה לא נרשמת בשיחות ולא נספרת במכסה. עם מספר טלפון, נשלחות גם ההנחיות האישיות שלו. <button class="link" id="tsys">מה נשלח ל-AI?</button></p></div></div>';
+    '<p class="hint">הבדיקה לא נרשמת בשיחות ולא נספרת במכסה. עם מספר טלפון, נשלחות גם ההנחיות האישיות שלו. <button class="link" id="tsys">מה נשלח ל-AI?</button></p></div></div>' +
+    '<div class="card" style="margin-top:16px"><div class="card-h"><h3>' + ic('sliders') + ' הפעלת כלי ידנית</h3></div><div class="card-b">' +
+    '<p class="hint">כאן מפעילים בעצמכם את אותם כלים שה-AI מפעיל בשיחה, בלי ה-AI. בחרו טלפון של לקוח כדי לעבוד עם המערכות וההרשאות שלו. פעולה אמיתית (העלאה, מייל, צינתוק) באמת מתבצעת.</p>' +
+    '<div class="row" style="flex-wrap:wrap;gap:8px"><label class="row small muted">טלפון הלקוח<input id="rph" dir="ltr" inputmode="tel" style="width:140px" value="' + esc(store.get('ai_test_phone') || '') + '"></label>' +
+    '<label class="row small muted"><input type="checkbox" id="radm"> עם כלי מנהל</label><button class="btn sm" id="rload">' + ic('reset') + ' טעינת הכלים</button>' +
+    '<select id="rtool" class="grow"><option value="">בחרו כלי…</option></select></div>' +
+    '<p class="hint" id="rdesc"></p><div id="rform"></div><div class="row"><button class="btn primary" id="rrun" disabled>' + ic('send') + ' הפעלה</button></div><div id="rout"></div></div></div>';
   draw();
+  initRunner();
   $('#tclear').onclick = () => {
     api('test/end', { method: 'POST', body: { session: testSession } }).catch(() => {});
     testSession = 's' + Date.now(); testChat.length = 0; draw();
@@ -1321,6 +1328,72 @@ async function viewTest() {
     } catch (err) { item.error = err.message; }
     draw();
   };
+}
+
+// ------------------------------------------------------------------ the tool runner (the AI's tools by hand)
+const T_KIND = { STRING: 'טקסט', NUMBER: 'מספר', INTEGER: 'מספר שלם', BOOLEAN: 'כן / לא', OBJECT: 'JSON', ARRAY: 'רשימה (JSON)' };
+function initRunner() {
+  let decls = [];
+  const load = async () => {
+    const ph = $('#rph').value.trim();
+    try {
+      const r = await api('tools?phone=' + encodeURIComponent(ph) + ($('#radm').checked ? '&admin=1' : ''));
+      decls = r.declarations || [];
+      $('#rtool').innerHTML = '<option value="">בחרו כלי… (' + decls.length + ')</option>' + decls.map((d) => '<option value="' + esc(d.name) + '">' + esc(d.name) + ' – ' + esc(String(d.description || '').slice(0, 70)) + '</option>').join('');
+      $('#rform').innerHTML = ''; $('#rdesc').textContent = ''; $('#rrun').disabled = true;
+    } catch (e) { toast(e.message, true); }
+  };
+  const field = (k, p, req) => {
+    const t = p.type || 'STRING';
+    const lab = '<b dir="ltr">' + esc(k) + '</b>' + (req ? ' <span class="muted">(חובה)</span>' : '') + ' <span class="muted small">' + (T_KIND[t] || t) + (p.description ? ' · ' + esc(p.description) : '') + '</span>';
+    let inp;
+    if (p.enum) inp = '<select data-k="' + esc(k) + '" data-t="' + t + '"><option value=""></option>' + p.enum.map((v) => '<option>' + esc(v) + '</option>').join('') + '</select>';
+    else if (t === 'BOOLEAN') inp = '<select data-k="' + esc(k) + '" data-t="BOOLEAN"><option value=""></option><option value="true">כן</option><option value="false">לא</option></select>';
+    else if (t === 'OBJECT' || t === 'ARRAY') inp = '<textarea dir="ltr" rows="3" data-k="' + esc(k) + '" data-t="' + t + '" placeholder="' + (t === 'ARRAY' ? '[ ]' : '{ }') + '"></textarea>';
+    else inp = '<input dir="auto" data-k="' + esc(k) + '" data-t="' + t + '"' + (t === 'NUMBER' || t === 'INTEGER' ? ' inputmode="decimal"' : '') + '>';
+    return '<label class="fld" style="display:block;margin:8px 0">' + lab + '<div>' + inp + '</div></label>';
+  };
+  const pick = () => {
+    const d = decls.find((x) => x.name === $('#rtool').value);
+    $('#rout').innerHTML = '';
+    if (!d) { $('#rform').innerHTML = ''; $('#rdesc').textContent = ''; $('#rrun').disabled = true; return; }
+    $('#rdesc').textContent = d.description || '';
+    const props = (d.parameters && d.parameters.properties) || {}, req = (d.parameters && d.parameters.required) || [];
+    const keys = Object.keys(props).sort((a, b) => (req.includes(b) ? 1 : 0) - (req.includes(a) ? 1 : 0));
+    $('#rform').innerHTML = keys.length ? keys.map((k) => field(k, props[k], req.includes(k))).join('') : '<p class="muted">לכלי הזה אין פרטים למלא.</p>';
+    $('#rrun').disabled = false;
+  };
+  const args = () => {
+    const out = {};
+    for (const el of $$('#rform [data-k]')) {
+      const v = el.value.trim(), t = el.dataset.t;
+      if (v === '') continue;
+      if (t === 'NUMBER' || t === 'INTEGER') { if (isNaN(Number(v))) throw new Error(el.dataset.k + ': צריך מספר'); out[el.dataset.k] = Number(v); }
+      else if (t === 'BOOLEAN') out[el.dataset.k] = v === 'true';
+      else if (t === 'OBJECT' || t === 'ARRAY') { try { out[el.dataset.k] = JSON.parse(v); } catch { throw new Error(el.dataset.k + ': JSON לא תקין'); } }
+      else out[el.dataset.k] = v;
+    }
+    return out;
+  };
+  $('#rload').onclick = load;
+  $('#rph').onchange = load;
+  $('#radm').onchange = load;
+  $('#rtool').onchange = pick;
+  $('#rrun').onclick = async () => {
+    let a;
+    try { a = args(); } catch (e) { return toast(e.message, true); }
+    const name = $('#rtool').value;
+    if (!confirm('להפעיל את ' + name + '?\n' + JSON.stringify(a, null, 1))) return;
+    $('#rrun').disabled = true;
+    $('#rout').innerHTML = '<p class="muted">רץ… (עבודה עם מוזיקה לוקחת כדקה)</p>';
+    try {
+      const r = await api('tools/run', { method: 'POST', body: { phone: $('#rph').value.trim() || null, admin: $('#radm').checked, name, args: a } });
+      $('#rout').innerHTML = '<p class="' + (r.ok ? 'ok' : 'danger') + '">' + (r.ok ? 'בוצע' : 'נכשל') + ' · ' + (r.ms / 1000).toFixed(1) + ' שנ׳</p>' +
+        '<pre dir="auto" style="white-space:pre-wrap;text-align:start">' + esc(r.ok ? JSON.stringify(r.result, null, 2) : r.error) + '</pre>';
+    } catch (e) { $('#rout').innerHTML = '<p class="danger">' + esc(e.message) + '</p>'; }
+    $('#rrun').disabled = false;
+  };
+  load();
 }
 
 // ------------------------------------------------------------------ audio from free text
