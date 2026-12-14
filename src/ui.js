@@ -815,13 +815,7 @@ async function viewTzintuk() {
     '<div class="card"><div class="card-h"><h3>' + ic('bell') + ' צינתוק בדיקה</h3></div><div class="card-b"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">' +
       '<label class="f" style="flex:1;min-width:180px">טלפון<input id="tzTestPhone" dir="ltr" placeholder="05..."></label><button class="btn primary" id="tzTestBtn">' + ic('bell') + ' שליחת צינתוק</button></div>' +
       '<div id="tzTestOut"></div><p class="hint">צינתוק דרך רשימת הצינתוקים של הטלפון הוא חינמי. מענה והקשה על 1 מעבירים לשלוחת ה-AI.</p></div></div>' +
-    '<div class="card"><div class="card-h"><h3>' + ic('users') + ' מי ביקש ומי רשום</h3><span class="grow"></span><button class="btn sm" id="chk">' + ic('reset') + ' בדיקת הרשמה בימות המשיח</button></div>' +
-    (r.phones.length ? '<div class="table-wrap"><table><thead><tr><th>לקוח</th><th>רשום לרשימה</th><th>בקשות</th><th>נשלחו</th><th>תקלות</th><th class="hide-sm">שלוחת הרשמה</th><th>אחרון</th><th></th></tr></thead><tbody>' + r.phones.map((p) =>
-      '<tr><td><button class="link" data-phone="' + esc(p.phone) + '">' + phoneLabel(p.phone, p.name) + '</button></td><td data-reg="' + esc(p.phone) + '"><span class="muted small">לא נבדק</span></td>' +
-      '<td>' + num(p.asked) + '</td><td>' + num(p.sent) + '</td><td>' + (p.failed ? '<span class="chip danger">' + num(p.failed) + '</span>' : '0') + '</td>' +
-      '<td class="hide-sm" dir="ltr">' + esc(p.register_path) + '</td><td>' + ago(p.last) + '</td>' +
-      '<td><button class="btn ghost sm" data-test="' + esc(p.phone) + '" title="שליחת צינתוק לבדיקה">' + ic('bell') + ' צינתוק בדיקה</button></td></tr>').join('') + '</tbody></table></div>'
-      : '<div class="empty">' + ic('bell') + 'עדיין אף אחד לא ביקש צינתוק</div>') + '</div>' +
+    '<div class="card" id="subs"><div class="card-h"><h3>' + ic('users') + ' מי מחובר לצינתוקים</h3><span class="grow"></span><button class="btn ghost sm" id="subsRe">' + ic('reset') + ' רענון מימות המשיח</button></div><div class="card-b" id="subsBody"><div class="skel"></div></div></div>' +
     '<div class="card"><div class="card-h"><h3>' + ic('week') + ' יומן צינתוקים</h3></div>' +
     (r.rows.length ? r.rows.map((x) => '<div class="msg"><div class="msg-h"><span class="chip ' + (RING[x.status] || ['', ''])[1] + '">' + (RING[x.status] || [x.status])[0] + '</span>' +
       '<button class="link" data-phone="' + esc(x.phone) + '">' + phoneLabel(x.phone, x.name) + '</button><span>ביקש ' + fmtDate(x.at) + '</span>' + (x.sent_at ? '<span>· נשלח ' + fmtDate(x.sent_at) + '</span>' : '') +
@@ -836,17 +830,37 @@ async function viewTzintuk() {
   $$('[data-tdel]', main).forEach((b) => { b.onclick = async () => { try { await api('tzintuk/' + b.dataset.tdel, { method: 'DELETE' }); toast('נמחק'); viewTzintuk().catch(fail); } catch (e) { fail(e); } }; });
   $$('[data-test]', main).forEach((b) => { b.onclick = () => testTzintuk(b, b.dataset.test); });
   $('#tzTestBtn').onclick = () => testTzintuk($('#tzTestBtn'), $('#tzTestPhone').value.trim());
-  if ($('#chk')) $('#chk').onclick = async () => {
-    $('#chk').disabled = true;
-    try {
-      const reg = await api('tzintuk/registered');
-      $$('[data-reg]', main).forEach((td) => {
-        const v = reg[td.dataset.reg];
-        td.innerHTML = v === true ? '<span class="chip ok">רשום</span>' : v === false ? '<span class="chip warn">לא רשום</span>' : '<span class="chip danger">לא נבדק</span>';
-      });
-    } catch (e) { fail(e); }
-    $('#chk').disabled = false;
+  $('#subsRe').onclick = () => drawSubs().catch(fail);
+  drawSubs().catch((e) => { $('#subsBody').innerHTML = '<div class="note-box danger">' + ic('alert') + '<div>' + esc(e.message) + '</div></div>'; });
+}
+
+// who is on the tzintukim: their lists in Yemot, and who asked to register (and finished or not)
+const SUB_STATE = { on: ['מחובר', 'ok'], pending: ['ביקש הרשמה, לא השלים', 'warn'], left: ['הוסר מהרשימה', 'danger'], off: ['לא מחובר', ''] };
+async function drawSubs() {
+  const box = $('#subsBody'); if (!box) return;
+  box.innerHTML = '<div class="skel"></div>';
+  const r = await api('tzintuk/subscribers');
+  state.subf = state.subf || 'all';
+  const count = (k) => r.rows.filter((x) => x.state === k).length;
+  const draw = () => {
+    const rows = r.rows.filter((x) => state.subf === 'all' || x.state === state.subf);
+    box.innerHTML = '<div class="seg" style="margin-bottom:12px">' + [['all', 'הכל', r.rows.length], ['on', 'מחוברים', count('on')], ['pending', 'ביקשו הרשמה ולא השלימו', count('pending')], ['left', 'הוסרו', count('left')], ['off', 'לא מחוברים', count('off')]]
+      .map(([k, t, n]) => '<button data-sf="' + k + '"' + (state.subf === k ? ' class="on"' : '') + '>' + t + ' <span class="muted">' + n + '</span></button>').join('') + '</div>' +
+      (rows.length ? '<div class="table-wrap"><table><thead><tr><th>לקוח</th><th>מצב</th><th>נרשם</th><th class="hide-sm">בקשות הרשמה</th><th class="hide-sm">בקשות צינתוק</th><th class="hide-sm">נשלחו</th><th class="hide-sm">תקלות</th><th>אחרון</th><th></th></tr></thead><tbody>' + rows.map((p) => {
+        const st = SUB_STATE[p.state] || [p.state, ''];
+        return '<tr><td><button class="link" data-phone="' + esc(p.phone) + '">' + phoneLabel(p.phone, p.name) + '</button></td><td><span class="chip ' + st[1] + '">' + st[0] + '</span></td>' +
+          '<td class="small" dir="ltr" style="text-align:right">' + esc(p.joined || '–') + (p.left && p.state !== 'on' ? '<div class="muted">הוסר ' + esc(p.left) + '</div>' : '') + '</td>' +
+          '<td class="hide-sm">' + (p.reg_asked ? num(p.reg_asked) + (p.reg_last ? ' <span class="muted small">' + ago(p.reg_last) + '</span>' : '') : '–') + '</td>' +
+          '<td class="hide-sm">' + num(p.asked) + '</td><td class="hide-sm">' + num(p.sent) + '</td><td class="hide-sm">' + (p.failed ? '<span class="chip danger">' + num(p.failed) + '</span>' : '0') + '</td>' +
+          '<td class="small">' + (p.last ? ago(p.last) : '–') + '</td>' +
+          '<td><button class="btn ghost sm" data-test="' + esc(p.phone) + '" title="שליחת צינתוק לבדיקה">' + ic('bell') + ' בדיקה</button></td></tr>';
+      }).join('') + '</tbody></table></div>' : '<div class="empty">' + ic('users') + 'אין טלפונים להצגה</div>') +
+      '<p class="hint">"מחובר": רשום ברשימת הצינתוקים שלו בימות המשיח (נבדק עכשיו). "ביקש הרשמה ולא השלים": הועבר לשלוחת ההרשמה ולא הקיש 1. תאריך ההרשמה לקוח מהיומן של הרשימה בימות.</p>';
+    $$('[data-sf]', box).forEach((b) => { b.onclick = () => { state.subf = b.dataset.sf; draw(); }; });
+    $$('[data-phone]', box).forEach((b) => { b.onclick = () => openPhone(b.dataset.phone); });
+    $$('[data-test]', box).forEach((b) => { b.onclick = () => testTzintuk(b, b.dataset.test); });
   };
+  draw();
 }
 
 // ------------------------------------------------------------------ phones
@@ -1413,20 +1427,21 @@ async function sysList(body) {
 }
 
 function openSystem(x) {
-  const v = x || { name: '', rules: '{}' };
+  const v = x || { name: '', token: '', rules: '{}' };
   let r = {}; try { r = JSON.parse(v.rules || '{}'); } catch {}
   const d = dialog(x ? ic('phone') + ' ' + esc(v.name) : ic('plus') + ' חיבור מערכת',
     '<form id="sfm"><div class="grid2">' +
     '<label class="f">שם המערכת<input name="name" required maxlength="60" value="' + esc(v.name) + '"></label>' +
-    '<label class="f">טוקן (מספר מערכת:סיסמה, או מפתח API)<input name="token"' + (x ? '' : ' required') + ' dir="ltr" autocomplete="off" placeholder="' + (x ? esc(x.token_hint) + ' · להחלפה בלבד' : '') + '"></label>' +
+    '<label class="f">טוקן (מספר מערכת:סיסמה, או מפתח API)<span class="row" style="gap:6px"><input name="token" id="stok" type="password" required dir="ltr" autocomplete="off" style="flex:1" value="' + esc(v.token || '') + '"><button type="button" class="btn ghost sm" id="stokShow">הצגה</button></span></label>' +
     '</div><div class="section-t">' + ic('shield') + ' כללים</div><div class="grid2">' +
     '<label class="f">שלוחות מותרות (שורה לכל אחת; ריק = הכל)<textarea name="allow" rows="4" dir="ltr" placeholder="/\n3\n4/*">' + esc((r.allow || []).join('\n')) + '</textarea></label>' +
     '<label class="f">חסום תמיד (שלוחה או קובץ, שורה לכל אחד)<textarea name="deny" rows="4" dir="ltr" placeholder="/M1000\n9/*">' + esc((r.deny || []).join('\n')) + '</textarea></label>' +
     '<label class="f">קובץ קיים באותו שם<select name="overwrite">' + OVERWRITE.map(([k, t]) => '<option value="' + k + '"' + ((r.overwrite || 'ask') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
     sw('systemMessages', r.systemMessages !== false, 'מותר להעלות הודעות מערכת', 'קבצי M, למשל M0000 (הפתיח של השלוחה)') +
     '</div><p class="hint"><span dir="ltr">/</span> היא השלוחה הראשית. <span dir="ltr">*</span> פירושו כל דבר: <span dir="ltr">4/*</span> הוא כל השלוחות שבתוך 4, ו-<span dir="ltr">*/M1000</span> הוא M1000 בכל שלוחה. כלל חסימה הוא סופי: לא עוקפים אותו גם כשמבקשים.</p>' +
-    '<p class="hint">' + (x ? 'הטוקן השמור לא מוצג. משאירים ריק כדי להמשיך איתו; טוקן חדש נבדק מול ימות המשיח לפני השמירה.' : 'הטוקן נבדק מול ימות המשיח לפני השמירה.') + '</p><p class="err" id="serr"></p></form>',
+    '<p class="hint">הטוקן נבדק מול ימות המשיח לפני השמירה.</p><p class="err" id="serr"></p></form>',
     '<button class="btn primary" id="ssave">' + ic('check') + ' שמירה ובדיקה</button>' + (x ? '<button class="btn danger" id="sdel">' + ic('trash') + ' ניתוק המערכת</button>' : ''));
+  $('#stokShow').onclick = () => { const i = $('#stok'), show = i.type === 'password'; i.type = show ? 'text' : 'password'; $('#stokShow').textContent = show ? 'הסתרה' : 'הצגה'; };
   $('#ssave').onclick = async () => {
     const f = new FormData($('#sfm'));
     const btn = $('#ssave'); btn.disabled = true;

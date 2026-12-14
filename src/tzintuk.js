@@ -32,6 +32,30 @@ export async function isRegistered(token, phone, fetchImpl = fetch) {
   return (d.enteres || []).some((e) => String(e.phone || '').replace(/\D/g, '').replace(/^972/, '0') === phone);
 }
 
+const phoneOf = (x) => String(x || '').replace(/\D/g, '').replace(/^972/, '0');
+
+/** The system's tzintuk lists that are named after a phone (the AI makes one per caller): phone -> subscribers. */
+export async function phoneLists(token, fetchImpl = fetch) {
+  const d = await api('TzintukimListManagement', { token, action: 'getlists' }, fetchImpl);
+  if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || 'לא הצלחתי לקרוא את רשימות הצינתוקים'}`);
+  const out = new Map();
+  for (const l of d.lists || []) { const p = phoneOf(l.listName); if (/^0\d{8,9}$/.test(p) && p === String(l.listName).replace(/^972/, '0')) out.set(p, +l.subscribers || 0); }
+  return out;
+}
+
+/** When the phone joined (or left) its list, from the list's log: { joined, left } as 'date time' text. */
+export async function listDates(token, phone, fetchImpl = fetch) {
+  const d = await api('TzintukimListManagement', { token, action: 'getLogList', TzintukimList: phone }, fetchImpl);
+  if (d.responseStatus !== 'OK') return {};
+  let joined = '', left = '';
+  for (const e of d.events || []) {
+    const when = `${e.Date || ''} ${e.Time || ''}`.trim();
+    if (e.TypeOperation === 'AddToListTzintuk') joined = when;
+    if (/Removing|Reset/.test(e.TypeOperation || '')) left = when;
+  }
+  return { joined, left };
+}
+
 /** The phone's registration extension (made once): join the list named after the phone, then back to the AI. */
 export async function ensureRegisterExtension(token, aiPath, phone, fetchImpl = fetch) {
   const path = registerPath(aiPath, phone);
@@ -56,7 +80,7 @@ export async function askToRing(env, { phone, what = '', callId = null, fetchImp
   if (!token) throw new Error('לשלוחת ה-AI לא הוגדר טוקן של ימות המשיח');
   const aiPath = await aiExtension(env);
   const registered = await isRegistered(token, phone, fetchImpl);
-  await run(env, `INSERT INTO ai_notify (phone, what, status, call_id, at) VALUES (?, ?, ?, ?, ?)`, phone, String(what || '').slice(0, 200), registered ? 'waiting' : 'register', callId, nowSec());
+  await run(env, `INSERT INTO ai_notify (phone, what, status, call_id, at, reg) VALUES (?, ?, ?, ?, ?, ?)`, phone, String(what || '').slice(0, 200), registered ? 'waiting' : 'register', callId, nowSec(), registered ? null : 'asked');
   if (registered) return { will_ring: true };
   return { register: await ensureRegisterExtension(token, aiPath, phone, fetchImpl) };
 }
@@ -66,7 +90,7 @@ export async function afterRegister(env, phone, fetchImpl = fetch) {
   const row = await first(env, `SELECT id FROM ai_notify WHERE phone = ? AND status = 'register' AND at > ? ORDER BY id DESC LIMIT 1`, phone, nowSec() - WAIT_SEC);
   if (!row) return null;
   const ok = await isRegistered(await yemotToken(env), phone, fetchImpl).catch(() => false);
-  await run(env, `UPDATE ai_notify SET status = ? WHERE id = ?`, ok ? 'waiting' : 'failed', row.id);
+  await run(env, `UPDATE ai_notify SET status = ?, reg = ?, reg_at = ? WHERE id = ?`, ok ? 'waiting' : 'failed', ok ? 'done' : 'failed', nowSec(), row.id);
   return ok;
 }
 

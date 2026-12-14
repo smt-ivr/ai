@@ -1159,9 +1159,9 @@ test('admin: clients with several systems, system rules, and drafts published or
   await env.DB.prepare(`UPDATE ai_systems SET emails = 'old@example.com' WHERE id = ?`).bind(s2).run();
   await req('PUT', `systems/${s2}`, { name: 'ב', token: 'bbbb:pw1', rules: {} });
   assert.equal((await env.DB.prepare(`SELECT emails FROM ai_systems WHERE id = ?`).bind(s2).first()).emails, 'old@example.com');
-  // the page never gets the token; saving without one keeps it
+  // the admin page sees the token; saving without one keeps it
   const listed = (await req('GET', 'systems')).data;
-  assert.ok(listed.every((x) => !('token' in x)));
+  assert.equal(listed.find((x) => x.id === s1).token, 'aaaa:pw1');
   assert.equal(listed.find((x) => x.id === s1).token_hint, 'aaaa:••••');
   assert.equal(listed.find((x) => x.id === s1).uploads, 1);
   assert.equal(listed.find((x) => x.id === s1).clients[0].name, 'משה');
@@ -1509,6 +1509,8 @@ test('tzintuk when ready: not on the list -> registration extension and back; th
     const u = new URL(url);
     const action = u.pathname.split('/').pop();
     if (action === 'TzintukimListManagement') {
+      if (u.searchParams.get('action') === 'getlists') return new Response(JSON.stringify({ responseStatus: 'OK', lists: [...lists].map(([listName, l]) => ({ listName, subscribers: l.length })).concat([{ listName: 'כללי', subscribers: 4 }]) }));
+      if (u.searchParams.get('action') === 'getLogList') return new Response(JSON.stringify({ responseStatus: 'OK', events: [{ TypeOperation: 'AddToListTzintuk', Date: '14/12/2026', Time: '10:00:00' }] }));
       const l = lists.get(u.searchParams.get('TzintukimList'));
       return new Response(JSON.stringify(l ? { responseStatus: 'OK', enteres: l.map((phone) => ({ phone })) } : { responseStatus: 'ERROR', message: 'no list' }));
     }
@@ -1552,6 +1554,13 @@ test('tzintuk when ready: not on the list -> registration extension and back; th
   assert.match(await call(env, { key, ApiPhone: P, ApiCallId: 't4', ApiExtension: '5', q1: 'תצנתק לי' }, f), /^read=/);
   // the admin page: the extension is known and checked, the caller ID only from the approved ones, and used
   const token = await loginToken(env);
+  // who is connected: on the list (with the date from its log); another phone asked to register and did not finish
+  await env.DB.prepare(`INSERT INTO ai_notify (phone, what, status, at, reg) VALUES ('0505554444', '', 'register', 1, 'asked')`).run();
+  const subs = (await admin(env, 'GET', 'tzintuk/subscribers', null, token, yem)).data.rows;
+  assert.deepEqual(subs.map((x) => [x.phone, x.state]), [['0505554444', 'pending'], [P, 'on']]);
+  assert.equal(subs[1].joined, '14/12/2026 10:00:00');
+  assert.equal(subs[1].reg_asked, 1);
+  await env.DB.prepare(`DELETE FROM ai_notify WHERE phone = '0505554444'`).run();
   const st = (await admin(env, 'GET', 'tzintuk/settings', null, token, yem)).data;
   // the extension's address: an old one is shown as such, and fixed to this server's (only api_link changes)
   assert.deepEqual([st.ext.link, st.ext.talk, st.ext.link_ok], ['https://x/ivr-ai/ivr', 'https://x/talk', false]);

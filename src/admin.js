@@ -11,6 +11,7 @@ import { cleanRules, discardDrafts, draftAudio, publishDrafts } from './drafts.j
 import { clientSystemIds } from './files.js';
 import { adminEmails, answerReport, cardHtml, closeReport, listReports, sendMail } from './reports.js';
 import { blockMail, mailGuardList, unblockMail } from './mailguard.js';
+import { listDates, phoneLists } from './tzintuk.js';
 import { aiExtension, approvedCallerIds, ensureRegisterExtension, readExtIni, writeExtIni, isRegistered, registerPath, sendTzintuk, tzintukCaller } from './tzintuk.js';
 import { forgetJar } from './web.js';
 import { ADMIN_NOTE, CALL_NOTE, callFunctions, priorityNote, userNote } from './tools.js';
@@ -99,7 +100,7 @@ async function keepToken(env, id, name, b, old) {
   return { id };
 }
 
-/** The connected systems for the page: never the token itself, with what happened on each. */
+/** The connected systems for the page (only the admin sees it), with what happened on each. */
 async function systemsView(env) {
   const since = nowSec() - 30 * 86400;
   const rows = await all(env, `SELECT s.id, s.name, s.token, s.emails, s.phones, s.rules, s.created_at, s.updated_at,
@@ -110,7 +111,7 @@ async function systemsView(env) {
     MAX(COALESCE((SELECT MAX(at) FROM ai_jobs j WHERE j.system_id = s.id), 0), COALESCE((SELECT MAX(at) FROM ai_sys_log l WHERE l.system_id = s.id), 0)) AS last
     FROM ai_systems s ORDER BY s.name`, since, since, since);
   const clients = await all(env, `SELECT phone, name, system_ids FROM ai_phones WHERE system_ids IS NOT NULL AND system_ids != ''`);
-  return rows.map(({ token, ...x }) => ({ ...x, token_hint: token.includes(':') ? token.split(':')[0] + ':••••' : mask(token),
+  return rows.map(({ token, ...x }) => ({ ...x, token, token_hint: token.includes(':') ? token.split(':')[0] + ':••••' : mask(token),
     clients: clients.filter((c) => clientSystemIds(c).includes(x.id)).map((c) => ({ phone: c.phone, name: c.name || '' })) }));
 }
 
@@ -267,6 +268,32 @@ const ROUTES = [
       SUM(n.status = 'register') AS registering, MAX(n.at) AS last FROM ai_notify n LEFT JOIN ai_phones p ON p.phone = n.phone GROUP BY n.phone ORDER BY last DESC LIMIT 200`);
     const aiPath = await aiExtension(env);
     return json({ ai_ext: aiPath, has_token: !!(await yemotToken(env)), rows, phones: phones.map((x) => ({ ...x, register_path: registerPath(aiPath, x.phone) })) });
+  }],
+  // Who is on the tzintukim now (their lists in Yemot), who asked to register and did or did not finish, and when.
+  ['GET', /^tzintuk\/subscribers$/, async (env, req, url, m, ctx) => {
+    const token = await yemotToken(env);
+    if (!token) throw new HttpError(400, 'לשלוחת ה-AI לא הוגדר טוקן של ימות המשיח');
+    let lists;
+    try { lists = await phoneLists(token, ctx.fetchImpl); } catch (e) { throw new HttpError(502, e.message); }
+    const asked = await all(env, `SELECT n.phone, MAX(p.name) AS name, COUNT(*) AS asked, SUM(n.status = 'sent') AS sent, SUM(n.status = 'failed') AS failed,
+      SUM(n.reg IS NOT NULL OR n.status = 'register') AS reg_asked, SUM(n.reg = 'done') AS reg_done, MAX(CASE WHEN n.reg IS NOT NULL OR n.status = 'register' THEN n.at END) AS reg_last,
+      MAX(n.reg_at) AS reg_at, MAX(n.at) AS last FROM ai_notify n LEFT JOIN ai_phones p ON p.phone = n.phone GROUP BY n.phone`);
+    const byPhone = new Map(asked.map((x) => [x.phone, x]));
+    const phones = [...new Set([...lists.keys(), ...byPhone.keys()])].slice(0, 150);
+    const names = new Map((await all(env, `SELECT phone, name FROM ai_phones WHERE name IS NOT NULL AND name != ''`)).map((x) => [x.phone, x.name]));
+    const aiPath = await aiExtension(env);
+    const rows = await Promise.all(phones.map(async (phone) => {
+      const a = byPhone.get(phone) || {};
+      const on = (lists.get(phone) || 0) > 0;
+      const dates = lists.has(phone) ? await listDates(token, phone, ctx.fetchImpl).catch(() => ({})) : {};
+      // connected; asked to register and did not finish; left the list; or only asked for tzintukim
+      const state = on ? 'on' : a.reg_asked ? 'pending' : lists.has(phone) ? 'left' : 'off';
+      return { phone, name: a.name || names.get(phone) || '', state, joined: dates.joined || '', left: dates.left || '', asked: a.asked || 0, sent: a.sent || 0, failed: a.failed || 0,
+        reg_asked: a.reg_asked || 0, reg_last: a.reg_last || null, last: a.last || null, register_path: registerPath(aiPath, phone) };
+    }));
+    const order = { pending: 0, on: 1, left: 2, off: 3 };
+    rows.sort((x, y) => order[x.state] - order[y.state] || (y.last || 0) - (x.last || 0));
+    return json({ rows, checked_at: nowSec() });
   }],
   ['GET', /^tzintuk\/registered$/, async (env, req, url, m, ctx) => {
     const token = await yemotToken(env);
