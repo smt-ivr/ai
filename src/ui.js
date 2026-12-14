@@ -312,7 +312,7 @@ const PATHS = {
 const ic = (n, extra = '') => '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"' + extra + '><path d="' + PATHS[n] + '"/></svg>';
 
 let token = store.get('ai_token');
-const state = { tab: store.get('ai_tab') || 'home', q: '', status: 'all', phone: '', offset: 0, via: 'all', conv: '', pq: '', pfilter: 'all' };
+const state = { setup: '', tab: store.get('ai_tab') || 'home', q: '', status: 'all', phone: '', offset: 0, via: 'all', conv: '', pq: '', pfilter: 'all' };
 const PER_OPTS = [['day', 'ביום'], ['week', 'בשבוע (מיום ראשון)'], ['month', 'בחודש'], ['ever', 'בכל הזמן'], ['rolling', 'בפרק זמן מתגלגל']];
 const STATUS = { default: ['רגיל', ''], allowed: ['מורשה', 'ok'], blocked: ['חסום', 'danger'] };
 
@@ -378,6 +378,62 @@ function dialog(title, body, foot = '') {
 function logout() { token = null; store.set('ai_token', null); render(); }
 
 // ------------------------------------------------------------------ login
+// ------------------------------------------------------------------ the address follows the page
+// #tab, #setup/<section>, #messages/<conversation>, and the messages filters as ?status=… : a refresh, a shared link
+// and the back button all land in the same place, at the same scroll position.
+function hashOf() {
+  let h = state.tab;
+  const sub = state.tab === 'setup' ? state.setup : state.tab === 'messages' ? state.conv : '';
+  if (sub) h += '/' + encodeURIComponent(sub);
+  if (state.tab === 'messages' && !state.conv) {
+    const q = new URLSearchParams();
+    if (state.status === 'error') q.set('status', 'error');
+    if (state.via !== 'all') q.set('via', state.via);
+    if (state.phone) q.set('phone', state.phone);
+    if (state.q) q.set('q', state.q);
+    if (state.offset) q.set('offset', state.offset);
+    if (String(q)) h += '?' + q;
+  }
+  return '#' + h;
+}
+/** Writes the current place into the address: a new history entry when the place changed, else replaced. */
+function syncHash() {
+  const h = hashOf();
+  if (location.hash === h) return;
+  const page = (x) => x.replace(/\?.*$/, '');
+  if (page(location.hash) !== page(h)) history.pushState(null, '', h); else history.replaceState(null, '', h);
+}
+/** Reads the place from the address into the state; false when there is none. */
+function readHash() {
+  const raw = location.hash.replace(/^#/, '');
+  if (!raw) return false;
+  const [path, query] = raw.split('?');
+  const [tab, ...rest] = path.split('/');
+  if (!TABS.some((t) => t[0] === tab)) return false;
+  const sub = decodeURIComponent(rest.join('/'));
+  state.tab = tab;
+  if (tab === 'setup') state.setup = sub;
+  if (tab === 'messages') {
+    const q = new URLSearchParams(query || '');
+    state.conv = sub; state.status = q.get('status') === 'error' ? 'error' : 'all'; state.via = q.get('via') || 'all';
+    state.phone = q.get('phone') || ''; state.q = q.get('q') || ''; state.offset = +q.get('offset') || 0;
+  }
+  return true;
+}
+const scrollKey = () => 'ai_scroll' + location.hash;
+let restoring = false;
+/** After a view has drawn: back to where this address was scrolled to (a refresh or the back button). */
+function restoreScroll() {
+  if (!restoring) return;
+  restoring = false;
+  let y = 0;
+  try { y = +sessionStorage.getItem(scrollKey()) || 0; } catch {}
+  if (y) requestAnimationFrame(() => window.scrollTo(0, y));
+}
+let scrollTimer = 0;
+window.addEventListener('scroll', () => { clearTimeout(scrollTimer); scrollTimer = setTimeout(() => { try { sessionStorage.setItem(scrollKey(), String(Math.round(window.scrollY))); } catch {} }, 150); }, { passive: true });
+window.addEventListener('popstate', () => { if (!token || !readHash()) return; restoring = true; showTab(state.tab, true); });
+
 function renderLogin(msg = '') {
   $('#app').innerHTML = '<div class="login"><div class="login-card"><div class="brand-mark">' + ic('spark') + '</div>' +
     '<h1>שיחה עם AI</h1><div class="muted">ממשק הניהול של השלוחה</div>' +
@@ -409,7 +465,7 @@ const TABS = [
 function render() {
   const code = new URLSearchParams(location.search).get('code');
   if (code) {
-    history.replaceState(null, '', location.pathname);
+    history.replaceState(null, '', location.pathname + location.hash);
     api('login', { method: 'POST', body: { password: code } }).then((r) => { token = r.token; store.set('ai_token', token); render(); }).catch((e) => renderLogin(e.message));
     return;
   }
@@ -428,7 +484,9 @@ function render() {
   $('#menu').onclick = () => $('#shell').classList.toggle('open');
   $('#scrim').onclick = () => $('#shell').classList.remove('open');
   $$('[data-tab]').forEach((b) => { b.onclick = () => { if (b.dataset.tab === 'messages' && state.tab === 'messages') state.conv = ''; showTab(b.dataset.tab); }; });
-  showTab(state.tab);
+  restoring = readHash();
+  if (!restoring) history.replaceState(null, '', hashOf());
+  showTab(state.tab, true);
   refreshCounts();
   clearInterval(render.timer);
   render.timer = setInterval(refreshCounts, 60000);
@@ -451,7 +509,7 @@ async function refreshCounts() {
   } catch (e) { /* the counters are only a help */ }
 }
 
-function showTab(tab) {
+function showTab(tab, fromAddress) {
   if (!TABS.some((t) => t[0] === tab)) tab = 'home';
   state.tab = tab; store.set('ai_tab', tab);
   // opening the tab marks its faults as seen: the counter goes away until a new one comes
@@ -463,7 +521,8 @@ function showTab(tab) {
   $('#shell').classList.remove('open');
   window.scrollTo(0, 0);
   $('#main').innerHTML = '<div class="card"><div class="card-b"><div class="skel"></div><div class="skel" style="width:70%"></div></div></div>';
-  ({ home: viewHome, messages: viewMessages, reports: viewReports, tzintuk: viewTzintuk, phones: viewPhones, groups: viewGroups, rules: viewRules, test: viewTest, systems: viewSystems, setup: viewSetup })[tab]().catch(fail);
+  if (!fromAddress) syncHash();
+  ({ home: viewHome, messages: viewMessages, reports: viewReports, tzintuk: viewTzintuk, phones: viewPhones, groups: viewGroups, rules: viewRules, test: viewTest, systems: viewSystems, setup: viewSetup })[tab]().then(restoreScroll, fail);
 }
 
 const phoneLabel = (phone, name) => '<span class="phone">' + esc(phone) + '</span>' + (name ? ' <span class="muted small">' + esc(name) + '</span>' : '');
@@ -589,6 +648,7 @@ async function viewHome() {
 const VIA = { phone: ['טלפון', 'phone', 't-accent'], email: ['מייל', 'mail', 't-gold'] };
 const span = (a, b) => { const d = Math.max(0, b - a); return d < 60 ? '' : d < 3600 ? Math.round(d / 60) + ' דק׳' : (d / 3600).toFixed(1) + ' שע׳'; };
 async function viewMessages() {
+  syncHash();
   if (state.conv) return viewThread(state.conv);
   const qs = new URLSearchParams({ offset: state.offset });
   if (state.q) qs.set('q', state.q);
@@ -1238,6 +1298,7 @@ const badChip = (t, kind) => '<span class="chip ' + (kind || 'danger') + '">' + 
 async function viewSetup() {
   const sec = SETUP.some((x) => x[0] === state.setup) ? state.setup : (store.get('ai_setup') || 'conn');
   state.setup = SETUP.some((x) => x[0] === sec) ? sec : 'conn';
+  syncHash();
   const main = $('#main');
   main.innerHTML = '<div class="seg" id="setupNav" style="margin-bottom:14px">' + SETUP.map((x) => '<button data-sec="' + x[0] + '"' + (x[0] === state.setup ? ' class="on"' : '') + '>' + ic(x[2], ' style="width:15px;height:15px;vertical-align:-3px"') + ' ' + x[1] + '</button>').join('') + '</div><div id="setupBody"><div class="card"><div class="card-b"><div class="skel"></div></div></div></div>';
   $('#setupNav').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (!b) return; state.setup = b.dataset.sec; store.set('ai_setup', state.setup); viewSetup().catch(fail); };
