@@ -11,7 +11,7 @@ import { cleanRules, discardDrafts, draftAudio, publishDrafts } from './drafts.j
 import { clientSystemIds } from './files.js';
 import { adminEmails, answerReport, cardHtml, closeReport, listReports, sendMail } from './reports.js';
 import { blockMail, mailGuardList, unblockMail } from './mailguard.js';
-import { aiExtension, approvedCallerIds, readExtIni, isRegistered, registerPath, sendTzintuk, tzintukCaller } from './tzintuk.js';
+import { aiExtension, approvedCallerIds, ensureRegisterExtension, readExtIni, isRegistered, registerPath, sendTzintuk, tzintukCaller } from './tzintuk.js';
 import { forgetJar } from './web.js';
 import { ADMIN_NOTE, CALL_NOTE, callFunctions, priorityNote, userNote } from './tools.js';
 
@@ -222,13 +222,22 @@ const ROUTES = [
     await Promise.all(phones.map(async (p) => { out[p] = await isRegistered(token, p, ctx.fetchImpl).catch(() => null); }));
     return json(out);
   }],
+  // A test tzintuk: free through the phone's own list; a phone not on it gets its registration extension made
+  // (dial it and press 1), or, when asked (paid: true), a direct tzintuk (0.1 unit).
   ['POST', /^tzintuk\/test$/, async (env, req, url, m, ctx) => {
-    const phone = phoneParam((await body(req)).phone);
+    const b = await body(req);
+    const phone = phoneParam(b.phone);
     const token = await yemotToken(env);
     if (!token) throw new HttpError(400, 'לשלוחת ה-AI לא הוגדר טוקן של ימות המשיח');
-    if (!(await isRegistered(token, phone, ctx.fetchImpl))) throw new HttpError(400, 'הטלפון לא רשום ברשימת הצינתוקים שלו, ולכן צינתוק לא יגיע אליו');
-    await sendTzintuk(token, phone, await aiExtension(env), ctx.fetchImpl, await tzintukCaller(env));
-    return json({ ok: true });
+    const aiPath = await aiExtension(env);
+    const registered = await isRegistered(token, phone, ctx.fetchImpl);
+    if (!registered && !b.paid) {
+      let path = null;
+      if (aiPath) { try { path = await ensureRegisterExtension(token, aiPath, phone, ctx.fetchImpl); } catch { /* shown as missing */ } }
+      return json({ ok: false, registered: false, register_path: path });
+    }
+    await sendTzintuk(token, phone, aiPath, ctx.fetchImpl, await tzintukCaller(env), !registered);
+    return json({ ok: true, registered, paid: !registered });
   }],
   // The tzintuk settings: the AI extension (learned from calls, may be corrected) and the caller ID, from the approved ones.
   ['GET', /^tzintuk\/settings$/, async (env, req, url, m, ctx) => {

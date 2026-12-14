@@ -167,6 +167,7 @@ dialog[open]{animation:pop .16s ease-out}
 .note-box.danger{background:var(--danger-soft);color:var(--danger)}
 .note-box.info{background:var(--accent-soft);color:var(--ink-2)}
 .note-box.gold{background:var(--gold-soft);color:var(--ink-2)}
+.note-box.ok{background:var(--ok-soft);color:var(--ink-2)}
 
 
 /* login */
@@ -443,6 +444,11 @@ async function refreshCounts() {
     set('tzintuk', c.tz_failed);
     set('rules', c.mail_blocks, true);
     set('messages', c.errors_today);
+    const m = $('[data-count="messages"]');
+    if (m) { m.title = 'תקלות היום: ' + c.errors_today + ' (לחיצה מציגה אותן)'; m.onclick = (e) => { e.stopPropagation(); state.conv = ''; state.status = 'error'; state.offset = 0; showTab('messages'); }; }
+    const r = $('[data-count="reports"]'); if (r) r.title = 'פניות פתוחות';
+    const t = $('[data-count="tzintuk"]'); if (t) t.title = 'צינתוקים שנכשלו בשבוע האחרון';
+    const b = $('[data-count="rules"]'); if (b) b.title = 'כתובות מייל חסומות עכשיו';
   } catch (e) { /* the counters are only a help */ }
 }
 
@@ -677,6 +683,25 @@ async function drawTzSettings() {
   };
 }
 
+async function testTzintuk(btn, phone) {
+  if (!phone) return toast('כתבו מספר טלפון');
+  const out = $('#tzTestOut');
+  btn.disabled = true;
+  try {
+    const r = await api('tzintuk/test', { method: 'POST', body: { phone: phone } });
+    if (r.ok) { toast('הצינתוק נשלח'); out.innerHTML = '<div class="note-box ok">' + ic('check') + '<div>נשלח צינתוק ל-' + esc(phone) + '.</div></div>'; }
+    else {
+      out.innerHTML = '<div class="note-box gold">' + ic('info') + '<div>' + esc(phone) + ' עוד לא רשום לרשימת הצינתוקים שלו, ולכן צינתוק חינמי לא יגיע אליו. ' +
+        (r.register_path ? 'כדי להירשם: מתקשרים למערכת, נכנסים לשלוחה <b dir="ltr">' + esc(r.register_path) + '</b> ומקישים 1. אחר כך הצינתוק חינמי. ' : '') +
+        '<br><button class="btn sm" id="tzPaid" style="margin-top:8px">' + ic('bell') + ' לשלוח בכל זאת צינתוק ישיר (0.1 יחידה)</button></div></div>';
+      $('#tzPaid').onclick = async () => {
+        try { await api('tzintuk/test', { method: 'POST', body: { phone: phone, paid: true } }); toast('הצינתוק נשלח'); out.innerHTML = '<div class="note-box ok">' + ic('check') + '<div>נשלח צינתוק ישיר ל-' + esc(phone) + '.</div></div>'; } catch (e) { fail(e); }
+      };
+    }
+  } catch (e) { fail(e); }
+  btn.disabled = false;
+}
+
 async function viewTzintuk() {
   const r = await api('tzintuk');
   const main = $('#main');
@@ -691,6 +716,9 @@ async function viewTzintuk() {
     '<div class="stat"><div class="ico t-danger">' + ic('alert') + '</div><div><b>' + num(failed) + '</b><span>תקלות</span></div></div>' +
     '<div class="stat"><div class="ico t-gold">' + ic('users') + '</div><div><b>' + num(r.phones.length) + '</b><span>טלפונים שביקשו</span></div></div></div>' +
     '<div class="card" id="tzs"><div class="card-b"><div class="skel"></div></div></div>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('bell') + ' צינתוק בדיקה</h3></div><div class="card-b"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">' +
+      '<label class="f" style="flex:1;min-width:180px">טלפון<input id="tzTestPhone" dir="ltr" placeholder="05..."></label><button class="btn primary" id="tzTestBtn">' + ic('bell') + ' שליחת צינתוק</button></div>' +
+      '<div id="tzTestOut"></div><p class="hint">צינתוק דרך רשימת הצינתוקים של הטלפון הוא חינמי. מענה והקשה על 1 מעבירים לשלוחת ה-AI.</p></div></div>' +
     '<div class="card"><div class="card-h"><h3>' + ic('users') + ' מי ביקש ומי רשום</h3><span class="grow"></span><button class="btn sm" id="chk">' + ic('reset') + ' בדיקת הרשמה בימות המשיח</button></div>' +
     (r.phones.length ? '<div class="table-wrap"><table><thead><tr><th>לקוח</th><th>רשום לרשימה</th><th>בקשות</th><th>נשלחו</th><th>תקלות</th><th class="hide-sm">שלוחת הרשמה</th><th>אחרון</th><th></th></tr></thead><tbody>' + r.phones.map((p) =>
       '<tr><td><button class="link" data-phone="' + esc(p.phone) + '">' + phoneLabel(p.phone, p.name) + '</button></td><td data-reg="' + esc(p.phone) + '"><span class="muted small">לא נבדק</span></td>' +
@@ -710,11 +738,8 @@ async function viewTzintuk() {
   $$('[data-phone]', main).forEach((b) => { b.onclick = () => openPhone(b.dataset.phone); });
   $$('[data-cv]', main).forEach((b) => { b.onclick = () => { state.conv = b.dataset.cv; showTab('messages'); }; });
   $$('[data-tdel]', main).forEach((b) => { b.onclick = async () => { try { await api('tzintuk/' + b.dataset.tdel, { method: 'DELETE' }); toast('נמחק'); viewTzintuk().catch(fail); } catch (e) { fail(e); } }; });
-  $$('[data-test]', main).forEach((b) => { b.onclick = async () => {
-    b.disabled = true;
-    try { await api('tzintuk/test', { method: 'POST', body: { phone: b.dataset.test } }); toast('הצינתוק נשלח'); } catch (e) { fail(e); }
-    b.disabled = false;
-  }; });
+  $$('[data-test]', main).forEach((b) => { b.onclick = () => testTzintuk(b, b.dataset.test); });
+  $('#tzTestBtn').onclick = () => testTzintuk($('#tzTestBtn'), $('#tzTestPhone').value.trim());
   if ($('#chk')) $('#chk').onclick = async () => {
     $('#chk').disabled = true;
     try {

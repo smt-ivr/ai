@@ -41,8 +41,8 @@ export async function ensureRegisterExtension(token, aiPath, phone, fetchImpl = 
 }
 
 /** Sends the free tzintuk; answering and pressing 1 brings the caller to the AI extension. */
-export async function sendTzintuk(token, phone, aiPath, fetchImpl = fetch, callerId = '') {
-  const d = await api('RunTzintuk', { token, phones: `tzl:${phone}`, TzintukTimeOut: '9', sayInfoOnAnswer: 'true', ...(callerId ? { callerId } : {}), ...(aiPath ? { onAnswerTransferToFolder: `/${aiPath}/` } : {}) }, fetchImpl);
+export async function sendTzintuk(token, phone, aiPath, fetchImpl = fetch, callerId = '', direct = false) {
+  const d = await api('RunTzintuk', { token, phones: direct ? phone : `tzl:${phone}`, TzintukTimeOut: '9', sayInfoOnAnswer: 'true', ...(callerId ? { callerId } : {}), ...(aiPath ? { onAnswerTransferToFolder: `/${aiPath}/` } : {}) }, fetchImpl);
   if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || 'הצינתוק לא נשלח'}`);
   return d;
 }
