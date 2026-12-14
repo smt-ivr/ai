@@ -6,7 +6,10 @@
 //   <prefix>/            admin page
 //   <prefix>/api/...     admin JSON API
 //   <prefix>/talk        phone: the conversation (Yemot type=api)
+//   <prefix>/chat        a plain chat with the AI (same login), its API at <prefix>/chat/api/...
 import { handleAdmin } from './admin.js';
+import { handleChat } from './chat.js';
+import { CHAT_PAGE } from './chatui.js';
 import { init } from './data.js';
 import { handleIvr } from './ivr.js';
 import { PAGE } from './ui.js';
@@ -19,6 +22,13 @@ export async function handle(request, env, sub, ctx) {
   if (sub.startsWith('/api/')) {
     await init(env);
     return handleAdmin(request, env, sub.slice(5), { ctx });
+  }
+  if (sub.startsWith('/chat/api/')) {
+    await init(env);
+    return handleChat(request, env, sub.slice('/chat/api/'.length), { ctx });
+  }
+  if (sub === '/chat' || sub === '/chat/') {
+    return new Response(CHAT_PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' } });
   }
   if (sub === '/' || sub === '/index.html') {
     return new Response(PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' } });

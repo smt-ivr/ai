@@ -142,6 +142,10 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ai_mail_hits (id INTEGER PRIMARY KEY AUTOINCREMENT, addr TEXT NOT NULL, known INTEGER NOT NULL DEFAULT 0, subject TEXT, at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS ai_mail_hits_addr ON ai_mail_hits (addr, at)`,
   `CREATE TABLE IF NOT EXISTS ai_mail_blocks (addr TEXT PRIMARY KEY, until INTEGER NOT NULL, hits INTEGER NOT NULL DEFAULT 0, known INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL)`,
+  // the plain chat page (chat.js)
+  `CREATE TABLE IF NOT EXISTS ai_chats (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, pinned INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS ai_chat_msgs (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, files TEXT, sources TEXT, model TEXT, tokens INTEGER, error INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS ai_chat_msgs_chat ON ai_chat_msgs (chat_id, id)`,
   `CREATE TABLE IF NOT EXISTS ai_resumes (conv TEXT PRIMARY KEY, from_conv TEXT NOT NULL, at INTEGER NOT NULL)`,
   // Music the AI made for a caller (uploaded to Yemot, played on request).
   `CREATE TABLE IF NOT EXISTS ai_media (

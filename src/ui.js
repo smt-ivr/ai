@@ -422,7 +422,7 @@ function render() {
     return head + '<button class="side-b" data-tab="' + k + '">' + ic(i) + '<span>' + t + '</span><span class="badge" data-count="' + k + '" hidden></span></button>';
   }).join('');
   $('#app').innerHTML = '<div class="shell" id="shell"><aside class="side"><div class="brand"><div class="brand-mark">' + ic('spark') + '</div><div>שיחה עם AI<small>שלוחת Gemini בטלפון</small></div></div>' +
-    '<nav>' + nav + '</nav><div class="side-foot"><button class="side-b" id="out">' + ic('logout') + '<span>יציאה</span></button></div></aside>' +
+    '<nav>' + nav + '</nav><div class="side-foot"><a class="side-b" href="chat" style="text-decoration:none">' + ic('spark') + '<span>צ׳אט AI חופשי</span></a><button class="side-b" id="out">' + ic('logout') + '<span>יציאה</span></button></div></aside>' +
     '<div class="scrim" id="scrim"></div><div class="content"><div class="bar"><div class="bar-in"><button class="btn ghost icon menu-btn" id="menu" aria-label="תפריט">' + ic('menu') + '</button><h1 id="ptitle"></h1><span class="grow"></span><span id="pactions"></span></div></div>' +
     '<main id="main"></main></div></div>';
   $('#out').onclick = logout;
