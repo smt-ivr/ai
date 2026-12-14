@@ -179,7 +179,7 @@ export function init(env) {
       .then(() => Promise.all([
         'ai_messages ADD COLUMN rec TEXT', 'ai_messages ADD COLUMN speaker TEXT',
         'ai_phones ADD COLUMN group_id INTEGER', 'ai_phones ADD COLUMN music_per_day INTEGER', 'ai_calls ADD COLUMN take INTEGER', 'ai_systems ADD COLUMN rules TEXT', 'ai_clients ADD COLUMN system_ids TEXT', 'ai_phones ADD COLUMN topics TEXT', 'ai_groups ADD COLUMN topics TEXT', 'ai_clients ADD COLUMN instructions TEXT', 'ai_clients ADD COLUMN instr_mode TEXT', 'ai_clients ADD COLUMN topics TEXT', 'ai_clients ADD COLUMN say_remaining INTEGER', 'ai_clients ADD COLUMN allow_service INTEGER', 'ai_phones ADD COLUMN say_remaining INTEGER', 'ai_phones ADD COLUMN allow_service INTEGER', 'ai_phones ADD COLUMN system_ids TEXT', 'ai_phones ADD COLUMN emails TEXT', 'ai_messages ADD COLUMN conv TEXT', 'ai_messages ADD COLUMN hidden INTEGER',
-        'ai_reports ADD COLUMN answer TEXT', 'ai_reports ADD COLUMN answer_at INTEGER', 'ai_reports ADD COLUMN answer_by TEXT', 'ai_reports ADD COLUMN told INTEGER', 'ai_notify ADD COLUMN told_via TEXT', 'ai_messages ADD COLUMN cut INTEGER',
+        'ai_reports ADD COLUMN answer TEXT', 'ai_reports ADD COLUMN answer_at INTEGER', 'ai_reports ADD COLUMN answer_by TEXT', 'ai_reports ADD COLUMN told INTEGER', 'ai_notify ADD COLUMN told_via TEXT', 'ai_messages ADD COLUMN cut INTEGER', 'ai_phones ADD COLUMN offer_cut INTEGER', 'ai_groups ADD COLUMN offer_cut INTEGER',
       ].map((sql) => d.prepare(`ALTER TABLE ${sql}`).run().catch(() => {}))))
       .catch((e) => { ready.delete(d); throw e; }));
   }
@@ -232,6 +232,7 @@ export const DEFAULTS = {
   per: 'day',             // day | week | month | ever | 90m / 12h / 3d (rolling)
   perCall: 5,             // questions in one call
   sayRemaining: true,     // say how many questions are left at the start of a call
+  offerCut: true,         // hung up before an answer was heard: offered at the start of the next call
   allowService: true,     // with a topics limit: questions about the service itself (how many are left …) still allowed
   instructions: DEFAULT_INSTRUCTIONS,
   model: 'gemini-3.8-flash',
@@ -293,6 +294,7 @@ export function cleanConfig(c = {}, base = DEFAULTS) {
     per: perOk(String(c.per)) ? String(c.per) : base.per,
     perCall: int(c.perCall, 1, 100, base.perCall),
     sayRemaining: bool(c.sayRemaining, base.sayRemaining),
+    offerCut: bool(c.offerCut, base.offerCut),
     allowService: bool(c.allowService, base.allowService),
     instructions: text(c.instructions, 8000, base.instructions),
     model: /^[a-z0-9][a-z0-9.\-]{1,80}$/i.test(String(c.model ?? '')) ? String(c.model) : base.model,
@@ -390,6 +392,8 @@ export function rulesFor(cfg, row, phone = row?.phone, group = null, client = nu
     // the phone's own choice, else its client's, else the general one
     sayRemaining: r.say_remaining != null ? !!r.say_remaining : k.say_remaining != null ? !!k.say_remaining : cfg.sayRemaining,
     allowService: r.allow_service != null ? !!r.allow_service : k.allow_service != null ? !!k.allow_service : cfg.allowService,
+    // the phone's own choice, else its group's, else the general one
+    offerCut: r.offer_cut != null ? !!r.offer_cut : g.offer_cut != null ? !!g.offer_cut : cfg.offerCut !== false,
   };
 }
 

@@ -47,15 +47,18 @@ export async function saveGroup(env, id, b) {
   if (!name) throw new HttpError(400, 'חסר שם לקבוצה');
   const per = b.per ? String(b.per) : null;
   if (per && !perOk(per)) throw new HttpError(400, 'תקופה לא תקינה');
+  const offerCut = b.offer_cut === true ? 1 : b.offer_cut === false ? 0 : null; // null = the general setting
   const vals = [name, ['default', 'allowed', 'blocked'].includes(b.status) ? b.status : 'default', optInt(b.max_q, 0, 99999, 'מספר השאלות'), per,
     optInt(b.per_call, 1, 100, 'מספר השאלות לשיחה'), optInt(b.music_per_day, 0, 1000, 'מספר קטעי המוזיקה'), b.shared ? 1 : 0,
     String(b.instructions ?? '').trim().slice(0, 8000), b.instr_mode === 'replace' ? 'replace' : 'add', String(b.topics ?? '').trim().slice(0, 1000), nowSec()];
   if (id) {
     if (!(await getGroup(env, id))) throw new HttpError(404, 'הקבוצה לא נמצאה');
     await run(env, `UPDATE ai_groups SET name = ?, status = ?, max_q = ?, per = ?, per_call = ?, music_per_day = ?, shared = ?, instructions = ?, instr_mode = ?, topics = ?, updated_at = ? WHERE id = ?`, ...vals, id);
+    await run(env, `UPDATE ai_groups SET offer_cut = ? WHERE id = ?`, offerCut, id);
     return { id };
   }
   const res = await run(env, `INSERT INTO ai_groups (name, status, max_q, per, per_call, music_per_day, shared, instructions, instr_mode, topics, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ...vals, vals[10]);
+  await run(env, `UPDATE ai_groups SET offer_cut = ? WHERE id = ?`, offerCut, res.meta.last_row_id);
   return { id: res.meta.last_row_id };
 }
 
@@ -107,6 +110,8 @@ async function phoneView(env, cfg, phone, row, stats, groups = null) {
     system_ids: row ? clientSystemIds(row) : [],
     emails: row?.emails || '',
     say_remaining: row?.say_remaining ?? null,
+    offer_cut: row?.offer_cut ?? null,
+    eff_offer_cut: rules.offerCut,
     allow_service: row?.allow_service ?? null,
     eff_say_remaining: rules.sayRemaining,
     eff_allow_service: rules.allowService,
@@ -381,14 +386,14 @@ const ROUTES = [
       const other = await first(env, `SELECT phone, name FROM ai_phones WHERE phone != ? AND (', ' || emails || ',') LIKE ?`, phone, `%, ${e},%`);
       if (other) throw new HttpError(400, `${e} כבר משויך ללקוח ${other.name || other.phone}`);
     }
-    await run(env, `INSERT INTO ai_phones (phone, name, status, max_q, per, per_call, instructions, instr_mode, group_id, music_per_day, topics, say_remaining, allow_service, system_ids, emails, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    await run(env, `INSERT INTO ai_phones (phone, name, status, max_q, per, per_call, instructions, instr_mode, group_id, music_per_day, topics, say_remaining, allow_service, system_ids, emails, offer_cut, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(phone) DO UPDATE SET name = excluded.name, status = excluded.status, max_q = excluded.max_q, per = excluded.per,
         per_call = excluded.per_call, instructions = excluded.instructions, instr_mode = excluded.instr_mode,
-        group_id = excluded.group_id, music_per_day = excluded.music_per_day, topics = excluded.topics, say_remaining = excluded.say_remaining, allow_service = excluded.allow_service, system_ids = excluded.system_ids, emails = excluded.emails, updated_at = excluded.updated_at`,
+        group_id = excluded.group_id, music_per_day = excluded.music_per_day, topics = excluded.topics, say_remaining = excluded.say_remaining, allow_service = excluded.allow_service, system_ids = excluded.system_ids, emails = excluded.emails, offer_cut = excluded.offer_cut, updated_at = excluded.updated_at`,
     phone, String(b.name ?? '').trim().slice(0, 80), status, optInt(b.max_q, 0, 99999, 'מספר השאלות'), per,
     optInt(b.per_call, 1, 100, 'מספר השאלות לשיחה'), String(b.instructions ?? '').trim().slice(0, 8000), b.instr_mode === 'replace' ? 'replace' : 'add',
-    groupId, optInt(b.music_per_day, 0, 1000, 'מספר קטעי המוזיקה'), String(b.topics ?? '').trim().slice(0, 1000), tri(b.say_remaining), tri(b.allow_service), ids.join(', '), emails, t, t);
+    groupId, optInt(b.music_per_day, 0, 1000, 'מספר קטעי המוזיקה'), String(b.topics ?? '').trim().slice(0, 1000), tri(b.say_remaining), tri(b.allow_service), ids.join(', '), emails, tri(b.offer_cut), t, t);
     return json({ ok: true });
   }],
   ['DELETE', /^phones\/([^/]+)$/, async (env, req, url, m) => { await run(env, `DELETE FROM ai_phones WHERE phone = ?`, phoneParam(m[1])); return json({ ok: true }); }],

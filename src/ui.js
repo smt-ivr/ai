@@ -892,7 +892,8 @@ async function openPhone(phone, pane) {
       '<label class="f">בכל<span>' + perPicker('pper', p.per, true) + '</span></label>' +
       '<label class="f">שאלות בשיחה אחת<input name="per_call" type="number" min="1" max="100" value="' + (p.per_call ?? '') + '" placeholder="כללי: ' + cfg.perCall + '"></label>' +
       '<label class="f">קטעי מוזיקה ביום (0 = אסור)<input name="music_per_day" type="number" min="0" max="1000" value="' + (p.music_per_day ?? '') + '" placeholder="' + (p.group_name ? 'מהקבוצה' : 'כללי') + ': ' + (p.eff_music ?? cfg.musicPerDay) + '"></label>' +
-      '<label class="f">להשמיע בתחילת שיחה כמה שאלות נותרו' + opt('say_remaining', [['', 'כמו בהגדרה הכללית (' + (p.eff_say_remaining === false && p.say_remaining == null ? 'לא' : 'כן') + ')'], ['1', 'כן'], ['0', 'לא']], p.say_remaining ?? '') + '</label></div>' +
+      '<label class="f">להשמיע בתחילת שיחה כמה שאלות נותרו' + opt('say_remaining', [['', 'כמו בהגדרה הכללית (' + (p.eff_say_remaining === false && p.say_remaining == null ? 'לא' : 'כן') + ')'], ['1', 'כן'], ['0', 'לא']], p.say_remaining ?? '') + '</label>' +
+      '<label class="f">להציע תשובה שלא נשמעה (אחרי ניתוק)' + opt('offer_cut', [['', (p.group_name ? 'כמו בקבוצה' : 'כמו בהגדרה הכללית') + ' (' + (p.offer_cut == null && p.eff_offer_cut === false ? 'לא' : 'כן') + ')'], ['1', 'כן'], ['0', 'לא']], p.offer_cut ?? '') + '</label></div>' +
       '<p class="hint">שדה ריק לוקח את ההגדרה מהקבוצה, ואם אין קבוצה מההגדרה הכללית. הגבלה אישית לא נספרת במכסה המשותפת של הקבוצה.</p>') +
     sec('ai', '<label class="f">הנחיות אישיות ל-AI<textarea name="instructions" rows="6" maxlength="8000" placeholder="למשל: ענה תמיד באנגלית. או: המתקשר הוא תלמיד, הסבר בפשטות">' + esc(p.instructions) + '</textarea></label>' +
       '<div class="seg" style="margin-top:8px"><label class="row" style="padding:5px 10px;cursor:pointer"><input type="radio" name="instr_mode" value="add"' + (p.instr_mode !== 'replace' ? ' checked' : '') + '> בנוסף להנחיות הכלליות</label>' +
@@ -936,6 +937,7 @@ async function openPhone(phone, pane) {
         instructions: f.get('instructions'), instr_mode: f.get('instr_mode'), topics: f.get('topics') || '',
         emails: f.get('emails') || '', system_ids: f.getAll('sys').map(Number),
         say_remaining: f.get('say_remaining') === '' ? null : f.get('say_remaining') === '1', allow_service: f.get('allow_service') === '' ? null : f.get('allow_service') === '1',
+        offer_cut: f.get('offer_cut') === '' ? null : f.get('offer_cut') === '1',
       } });
       d.close(); toast('נשמר'); if (state.tab === 'phones') viewPhones().catch(fail);
     } catch (e) { $('#perr').textContent = e.message; toast(e.message, true); }
@@ -1048,6 +1050,7 @@ async function openGroup(id) {
     '<label class="f">בכל<span>' + perPicker('gp', v.per, true) + '</span></label>' +
     '<label class="f">כמה שאלות בשיחה אחת<input name="per_call" type="number" min="1" max="100" value="' + (v.per_call ?? '') + '" placeholder="כללי: ' + cfg.perCall + '"></label>' +
     '<label class="f">קטעי מוזיקה ביום (0 = אסור)<input name="music_per_day" type="number" min="0" max="1000" value="' + (v.music_per_day ?? '') + '" placeholder="כללי: ' + cfg.musicPerDay + '"></label>' +
+    '<label class="f">להציע תשובה שלא נשמעה (אחרי ניתוק)<select name="offer_cut">' + [['', 'כמו בהגדרה הכללית (' + (cfg.offerCut === false ? 'לא' : 'כן') + ')'], ['1', 'כן'], ['0', 'לא']].map(([k, t]) => '<option value="' + k + '"' + (String(v.offer_cut ?? '') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
     sw('shared', v.shared, 'מכסה משותפת', 'השאלות והמוזיקה של כל חברי הקבוצה נספרים יחד, ולא לכל טלפון בנפרד') +
     '</div><div class="section-t">' + ic('shield') + ' נושאים מותרים בלבד לחברי הקבוצה</div>' +
     '<textarea name="topics" rows="2" maxlength="1000" placeholder="ריק = כמו בהגדרה הכללית">' + esc(v.topics || '') + '</textarea>' +
@@ -1068,7 +1071,7 @@ async function openGroup(id) {
   wirePer(d);
   $('#gsave').onclick = async () => {
     const f = new FormData($('#gfm'));
-    const body = { name: f.get('name'), status: f.get('status'), max_q: f.get('max_q'), per: readPer(d, 'gp') || null, per_call: f.get('per_call'), music_per_day: f.get('music_per_day'),
+    const body = { name: f.get('name'), status: f.get('status'), max_q: f.get('max_q'), per: readPer(d, 'gp') || null, per_call: f.get('per_call'), music_per_day: f.get('music_per_day'), offer_cut: f.get('offer_cut') === '' ? null : f.get('offer_cut') === '1',
       shared: f.has('shared'), instructions: f.get('instructions'), instr_mode: f.get('instr_mode'), topics: f.get('topics') || '' };
     try {
       const r = await api(id ? 'groups/' + id : 'groups', { method: id ? 'PUT' : 'POST', body });
@@ -1144,8 +1147,9 @@ async function viewRules() {
     body.innerHTML = form('rPhone', 'מה שומעים בטלפון', 'phone',
       '<label class="f">פתיח בתחילת השיחה<textarea name="greeting" rows="2" maxlength="500">' + esc(c.greeting) + '</textarea></label>' +
       '<label class="f" style="margin-top:12px">אחרי כל תשובה<textarea name="nextPrompt" rows="2" maxlength="500">' + esc(c.nextPrompt) + '</textarea></label>' +
+      '<div class="grid2" style="margin-top:14px">' + sw('offerCut', c.offerCut !== false, 'להציע תשובה שלא נשמעה', 'מי שניתק לפני ששמע את כל התשובה, שומע בשיחה הבאה (עד יום אחרי): "ניתקתם לפני ששמעתם את התשובה על ..."') + '</div>' +
       '<p class="hint">ההודעות האלה מוקראות בכל שיחה. לפני מעבר לשלוחה אחרת (למשל הרשמה לצינתוקים) ההודעה "אחרי כל תשובה" לא נאמרת. את הקול ואת המוזיקה בהמתנה קובעים בחיבור והגדרות ← שמיעה וקול.</p>');
-    onSave('rPhone', (f) => ({ greeting: f.get('greeting'), nextPrompt: f.get('nextPrompt') }));
+    onSave('rPhone', (f) => ({ greeting: f.get('greeting'), nextPrompt: f.get('nextPrompt'), offerCut: f.has('offerCut') }));
   } else {
     body.innerHTML = form('rMail', 'מיילים מכתובות לא רשומות', 'mail',
       '<div class="grid2"><label class="f">מה עונים לכתובת שאינה של לקוח<select name="mailUnknown"><option value="reply"' + (c.mailUnknown !== 'silent' ? ' selected' : '') + '>תשובה קבועה שהכתובת לא רשומה</option><option value="silent"' + (c.mailUnknown === 'silent' ? ' selected' : '') + '>לא עונים בכלל</option></select></label>' +

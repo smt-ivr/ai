@@ -1597,3 +1597,19 @@ test('hung up in the middle of an answer: offered at the start of the next call,
   await handleIvr(new Request('https://x/talk?' + new URLSearchParams({ key, ApiPhone: P, ApiCallId: 'c4', q1: 'מה נשמע', hangup: 'yes' })), env, { fetchImpl: f });
   assert.equal((await env.DB.prepare(`SELECT cut FROM ai_messages WHERE call_id = 'c4'`).first()).cut, null);
 });
+
+test('offering an answer not heard: off for everyone, on again for one phone', async () => {
+  const { env, key } = await setup();
+  const token = await loginToken(env);
+  const long = 'תשובה ארוכה. '.repeat(40);
+  const f = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: long }] } }] }));
+  const hangUp = (id, q) => handleIvr(new Request('https://x/talk?' + new URLSearchParams({ key, ApiPhone: '0507771111', ApiCallId: id, q1: q, hangup: 'yes' })), env, { fetchImpl: f });
+  await admin(env, 'PUT', 'config', { offerCut: false }, token);
+  await call(env, { key, ApiPhone: '0507771111', ApiCallId: 'o1', q1: 'שאלה' }, f);
+  await hangUp('o1', 'שאלה');
+  assert.doesNotMatch(decodeURIComponent(await call(env, { key, ApiPhone: '0507771111', ApiCallId: 'o2' }, f)), /ניתקתם/);
+  // the phone's own choice wins
+  await admin(env, 'PUT', 'phones/0507771111', { offer_cut: true }, token);
+  assert.equal((await admin(env, 'GET', 'phones/0507771111', null, token)).data.eff_offer_cut, true);
+  assert.match(decodeURIComponent(await call(env, { key, ApiPhone: '0507771111', ApiCallId: 'o3' }, f)), /ניתקתם/);
+});

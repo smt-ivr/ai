@@ -144,7 +144,7 @@ async function start(c) {
   if (reg === true) lines.unshift('נרשמתם לצינתוקים. כשהעבודה תסתיים תקבלו צינתוק');
   else if (reg === false) lines.unshift('ההרשמה לצינתוקים לא הושלמה, ולכן לא אוכל לצנתק לכם');
   for (const t of await untold(c.env, c.phone).catch(() => [])) lines.unshift(`שלחתי לכם צינתוק: ${t.summary}`);
-  const cut = await first(c.env, `SELECT id, question FROM ai_messages WHERE phone = ? AND cut = 1 AND at > ? ORDER BY id DESC LIMIT 1`, c.phone, nowSec() - 86400).catch(() => null);
+  const cut = rules.offerCut ? await first(c.env, `SELECT id, question FROM ai_messages WHERE phone = ? AND cut = 1 AND at > ? ORDER BY id DESC LIMIT 1`, c.phone, nowSec() - 86400).catch(() => null) : null;
   if (cut) {
     await run(c.env, `UPDATE ai_messages SET cut = 2 WHERE phone = ? AND cut = 1`, c.phone);
     lines.unshift(`בשיחה הקודמת ניתקתם לפני ששמעתם את כל התשובה על ${shorten(cut.question, 60)}. אם תרצו לשמוע אותה, בקשו זאת`);
@@ -280,7 +280,7 @@ async function callerInfo(c) {
   if (rings.length) lines.push(`צינתוקים שביקש (השרת מטפל בהם; אל תחזור עליהם אלא אם הוא שואל): ${rings.map((r) => `${hhmm(r.at)} ${{ waiting: `ממתין לסיום העבודה (${r.what || ''})`, sent: `נשלח ב-${hhmm(r.sent_at || r.at)} (${r.summary})${toldNote(r)}`, register: 'ממתין להרשמה', failed: `לא נשלח (${r.summary || 'לא נרשם'})` }[r.status] || r.status}`).join(' | ')}.`);
   const answers = await all(env, `SELECT subject, answer FROM ai_reports WHERE phone = ? AND answer IS NOT NULL AND told = 1 AND answer_at > ? ORDER BY id DESC LIMIT 2`, phone, nowSec() - 86400).catch(() => []);
   if (answers.length) lines.push(`תשובות מהמנהל שהוא שמע בפתיחה או קיבל במייל (לשאלות המשך): ${answers.map((a) => `"${a.subject}": ${a.answer}`).join(' | ')}`);
-  const cut = await first(env, `SELECT question, answer FROM ai_messages WHERE phone = ? AND cut = 2 AND at > ? ORDER BY id DESC LIMIT 1`, phone, nowSec() - 86400).catch(() => null);
+  const cut = rules.offerCut ? await first(env, `SELECT question, answer FROM ai_messages WHERE phone = ? AND cut = 2 AND at > ? ORDER BY id DESC LIMIT 1`, phone, nowSec() - 86400).catch(() => null) : null;
   if (cut) lines.push(`בשיחה הקודמת הוא ניתק באמצע התשובה (ובפתיחת השיחה הוצע לו לשמוע אותה). השאלה: "${shorten(cut.question, 300)}". התשובה המלאה: "${shorten(cut.answer, 1500)}". אם הוא מבקש לשמוע אותה, אמור אותה שוב במלואה.`);
   if (rules.admin) {
     const open = await listReports(env, { status: 'open', limit: 50 });
