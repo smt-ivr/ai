@@ -1480,6 +1480,7 @@ test('tzintuk when ready: not on the list -> registration extension and back; th
   const lists = new Map(); // list name -> phones
   const made = [];
   const rung = [];
+  let extIni = 'type=api\napi_link=https://x/ivr-ai/ivr\ntitle=AI';
   const yem = async (url, opts) => {
     const u = new URL(url);
     const action = u.pathname.split('/').pop();
@@ -1490,7 +1491,8 @@ test('tzintuk when ready: not on the list -> registration extension and back; th
     if (action === 'UpdateExtension') { made.push(Object.fromEntries(u.searchParams)); return new Response('{"responseStatus":"OK"}'); }
     if (action === 'RunTzintuk') { rung.push(Object.fromEntries(u.searchParams)); return new Response('{"responseStatus":"OK","callsCount":1}'); }
     if (action === 'GetApprovedCallerIDs') return new Response(JSON.stringify({ responseStatus: 'OK', call: { mainDid: '+97237000000', secondaryDids: ['+97237000001'], callerIds: [] } }));
-    if (action === 'GetTextFile') return new Response(JSON.stringify(u.searchParams.get('what') === 'ivr2:5/ext.ini' ? { responseStatus: 'OK', contents: 'type=api\napi_link=https://x/ivr-ai/ivr\ntitle=AI' } : { responseStatus: 'ERROR' }));
+    if (action === 'GetTextFile') return new Response(JSON.stringify(u.searchParams.get('what') === 'ivr2:5/ext.ini' ? { responseStatus: 'OK', contents: extIni } : { responseStatus: 'ERROR' }));
+    if (action === 'UploadTextFile') { extIni = u.searchParams.get('contents'); return new Response('{"responseStatus":"OK"}'); }
     return y.fetchImpl(url, opts);
   };
   await putSetting(env, 'yemot_token', 'own:pw');
@@ -1506,6 +1508,7 @@ test('tzintuk when ready: not on the list -> registration extension and back; th
   step = { name: 'ring_me_when_ready', args: { what: 'מוזיקת הרקע' } };
   const r = await call(env, { key, ApiPhone: P, ApiCallId: 't1', ApiExtension: '5', q1: 'תצנתק לי כשמוכן' }, f);
   assert.match(r, /go_to_folder=\/5\/99\/0505553333$/);
+  assert.doesNotMatch(decodeURIComponent(r), /לשאלה נוספת/); // no "ask another question" before moving
   assert.deepEqual([made[0].path, made[0].type, made[0].list_tzintuk, made[0].tzintuk_end], ['ivr2:5/99/0505553333', 'tzintuk', P, '/5']);
   // registered (pressed 1) and back: the same call goes on, told it worked
   lists.set(P, [P]);
@@ -1526,6 +1529,12 @@ test('tzintuk when ready: not on the list -> registration extension and back; th
   // the admin page: the extension is known and checked, the caller ID only from the approved ones, and used
   const token = await loginToken(env);
   const st = (await admin(env, 'GET', 'tzintuk/settings', null, token, yem)).data;
+  // the extension's address: an old one is shown as such, and fixed to this server's (only api_link changes)
+  assert.deepEqual([st.ext.link, st.ext.talk, st.ext.link_ok], ['https://x/ivr-ai/ivr', 'https://x/talk', false]);
+  assert.equal((await admin(env, 'PUT', 'ext-ini', { fix_link: true }, token, yem)).status, 200);
+  assert.equal(extIni, 'type=api\napi_link=https://x/talk\ntitle=AI');
+  assert.equal((await admin(env, 'GET', 'tzintuk/settings', null, token, yem)).data.ext.link_ok, true);
+  assert.equal(st.system, '');
   assert.equal(st.ai_ext, '5');
   assert.equal(st.ext.is_ai, true);
   assert.deepEqual([st.approved.main, st.approved.secondary], ['037000000', ['037000001']]);

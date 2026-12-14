@@ -47,6 +47,9 @@ function listen(c, lines, n) {
   return `read=${s}=${[name, 'no', 'record', REC_FOLDER, recName(c.callId, n), 'no', 'no', 'no', 1, cfg.maxRecordSec].join(',')}`;
 }
 
+/** A refusal by Gemini's safety filter (not a fault of the line). */
+export const REFUSED = /SAFETY|PROHIBITED|BLOCKLIST|SPII|חסם/;
+
 const T = {
   closed: 'השירות סגור כעת',
   noPhone: 'לא זוהה מספר הטלפון. יש להתקשר ממספר מזוהה',
@@ -55,6 +58,7 @@ const T = {
   notHeard: 'לא שמעתי את השאלה',
   bye: 'לא נשמעה שאלה. להתראות',
   error: 'אירעה תקלה בקבלת התשובה',
+  refused: 'על השאלה הזו לא אוכל לענות. אפשר לשאול שאלה אחרת',
   errorEnd: 'אירעה תקלה. נסו שוב מאוחר יותר',
   callMax: 'הגעתם למספר השאלות המרבי לשיחה אחת',
   newConversation: 'מתחילים שיחה חדשה',
@@ -336,7 +340,9 @@ async function after(c, n, row) {
   const { env, cfg, rules, callId } = c;
   if (row.status === 'empty') return notHeard(c, n);
   if (row.status !== 'ok') {
-    const errors = (await first(env, `SELECT COUNT(*) AS n FROM ai_messages WHERE call_id = ? AND status = 'error'`, callId)).n;
+    // Google's safety filter refused the question: not a fault, the caller is told so and may ask another
+    if (REFUSED.test(row.error || '')) return listen(c, [T.refused, cfg.nextPrompt], n + 1);
+    const errors = (await first(env, `SELECT COUNT(*) AS n FROM ai_messages WHERE call_id = ? AND status = 'error' AND error NOT LIKE '%SAFETY%' AND error NOT LIKE '%PROHIBITED%' AND error NOT LIKE '%BLOCKLIST%' AND error NOT LIKE '%חסם%'`, callId)).n;
     if (errors >= 2) return endCall([T.errorEnd]);
     return listen(c, [T.error, cfg.nextPrompt], n + 1);
   }
@@ -354,6 +360,8 @@ async function after(c, n, row) {
 async function tail(c, row) {
   const { env, cfg, rules, callId } = c;
   if (row.hangup) return { kind: 'hangup', text: '' };
+  // moving to another extension (registering to tzintukim): nothing after the answer, not "ask another question"
+  if (row.goTo) return { kind: 'go', text: '' };
   if (row.newConversation) return { kind: 'restart', text: T.newConversation };
   if (row.record) return { kind: 'record', text: '' };
   if (rules.maxQ > 0 && (await usedQuestions(env, c.phone, rules, c.nowMs)) >= rules.maxQ) return { kind: 'end', text: lastLine(rules.per) };

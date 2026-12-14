@@ -11,7 +11,7 @@ import { cleanRules, discardDrafts, draftAudio, publishDrafts } from './drafts.j
 import { clientSystemIds } from './files.js';
 import { adminEmails, answerReport, cardHtml, closeReport, listReports, sendMail } from './reports.js';
 import { blockMail, mailGuardList, unblockMail } from './mailguard.js';
-import { aiExtension, approvedCallerIds, ensureRegisterExtension, readExtIni, isRegistered, registerPath, sendTzintuk, tzintukCaller } from './tzintuk.js';
+import { aiExtension, approvedCallerIds, ensureRegisterExtension, readExtIni, writeExtIni, isRegistered, registerPath, sendTzintuk, tzintukCaller } from './tzintuk.js';
 import { forgetJar } from './web.js';
 import { ADMIN_NOTE, CALL_NOTE, callFunctions, priorityNote, userNote } from './tools.js';
 
@@ -125,6 +125,9 @@ async function phoneView(env, cfg, phone, row, stats, groups = null) {
     last_at: stats?.last_at || null,
   };
 }
+
+/** This server's phone address (<prefix>/talk), from the admin request's own address. */
+const talkUrl = (req) => { const u = new URL(req.url); return `${u.origin}${u.pathname.replace(/\/api\/.*$/, '')}/talk`; };
 
 const ROUTES = [
   ['GET', /^status$/, async () => json({ ok: true }), { open: true }],
@@ -247,8 +250,10 @@ const ROUTES = [
     const aiPath = await aiExtension(env);
     const ini = token && aiPath ? await readExtIni(token, aiPath, ctx.fetchImpl) : null;
     // the extension is the AI's when its ext.ini sends the calls to this server (type=api, the ivr-ai address)
-    const ext = ini == null ? null : { type: (ini.match(/^type=(.*)$/m) || [])[1] || '', is_ai: /^type=api/m.test(ini) && /(\/ai\/talk|ivr-ai)/.test(ini), title: (ini.match(/^title=(.*)$/m) || [])[1] || '' };
-    return json({ ai_ext: aiPath, ext, caller_id: await tzintukCaller(env), approved, error, system: token ? String(token).split(':')[0] : '' });
+    const talk = talkUrl(req);
+    const link = ini == null ? '' : ((ini.match(/^api_link=(.*)$/m) || [])[1] || '').trim();
+    const ext = ini == null ? null : { type: (ini.match(/^type=(.*)$/m) || [])[1] || '', is_ai: /^type=api/m.test(ini) && (link === talk || /(\/ai\/talk|ivr-ai)/.test(ini)), title: (ini.match(/^title=(.*)$/m) || [])[1] || '', ini, link, talk, link_ok: link === talk };
+    return json({ ai_ext: aiPath, ext, caller_id: await tzintukCaller(env), approved, error, system: /^\d{6,12}:/.test(String(token || '')) ? String(token).split(':')[0] : '' });
   }],
   ['PUT', /^tzintuk\/settings$/, async (env, req, url, m, ctx) => {
     const b = await body(req);
@@ -266,6 +271,25 @@ const ROUTES = [
       await putSetting(env, 'tzintuk_caller', c);
     }
     return json({ ok: true, ai_ext: await aiExtension(env), caller_id: await tzintukCaller(env) });
+  }],
+  // The AI extension's ext.ini, edited on the page; fix_link: only api_link is set to this server's address
+  ['PUT', /^ext-ini$/, async (env, req, url, m, ctx) => {
+    const b = await body(req);
+    const token = await yemotToken(env);
+    if (!token) throw new HttpError(400, 'לשלוחת ה-AI לא הוגדר טוקן של ימות המשיח');
+    const aiPath = await aiExtension(env);
+    if (!aiPath) throw new HttpError(400, 'לא ידועה שלוחת ה-AI');
+    let ini;
+    if (b.fix_link) {
+      const cur = (await readExtIni(token, aiPath, ctx.fetchImpl)) ?? '';
+      const line = `api_link=${talkUrl(req)}`;
+      ini = /^api_link=.*$/m.test(cur) ? cur.replace(/^api_link=.*$/m, line) : `${cur.replace(/\s*$/, '')}${cur.trim() ? '\n' : ''}${!/^type=/m.test(cur) ? 'type=api\n' : ''}${line}`;
+    } else {
+      ini = String(b.ini ?? '').replace(/\r\n?/g, '\n');
+      if (ini.length > 20000) throw new HttpError(400, 'הקובץ ארוך מדי');
+    }
+    await writeExtIni(token, aiPath, ini, ctx.fetchImpl);
+    return json({ ok: true, ini: await readExtIni(token, aiPath, ctx.fetchImpl) });
   }],
   ['DELETE', /^tzintuk\/(\d+)$/, async (env, req, url, m) => { await run(env, `DELETE FROM ai_notify WHERE id = ?`, +m[1]); return json({ ok: true }); }],
   ['DELETE', /^messages\/(\d+)$/, async (env, req, url, m, ctx) => {
@@ -527,13 +551,16 @@ const ROUTES = [
     for (const addr of to) await sendMail(env, { to: addr, subject: 'בדיקת שליחת מיילים', html: cardHtml('בדיקת שליחת מיילים', [], 'אם המייל הזה הגיע, שליחת המיילים של שיחה עם AI עובדת.'), text: 'שליחת המיילים עובדת.' });
     return json({ ok: true, to: to.map((x) => x.replace(/^(.).*(@.*)$/, '$1…$2')) });
   }],
-  ['GET', /^counts$/, async (env) => {
+  // The menu counters. Faults and failed tzintukim count only since the tab was last opened (?seen_x=time);
+  // refusals by Gemini's safety filter are not faults.
+  ['GET', /^counts$/, async (env, req, url) => {
     const n = async (sql, ...p) => (await first(env, sql, ...p).catch(() => null))?.n || 0;
+    const seen = (k, min) => Math.max(min, Math.floor(+url.searchParams.get(`seen_${k}`) || 0));
     return json({
       reports_open: await n(`SELECT COUNT(*) AS n FROM ai_reports WHERE status = 'open'`),
-      tz_failed: await n(`SELECT COUNT(*) AS n FROM ai_notify WHERE status = 'failed' AND at > ?`, nowSec() - 7 * 86400),
+      tz_failed: await n(`SELECT COUNT(*) AS n FROM ai_notify WHERE status = 'failed' AND at > ?`, seen('tzintuk', nowSec() - 7 * 86400)),
       mail_blocks: await n(`SELECT COUNT(*) AS n FROM ai_mail_blocks WHERE until > ?`, nowSec()),
-      errors_today: await n(`SELECT COUNT(*) AS n FROM ai_messages WHERE status = 'error' AND at >= ?`, todayStart()),
+      errors_today: await n(`SELECT COUNT(*) AS n FROM ai_messages WHERE status = 'error' AND at > ? AND error NOT LIKE '%SAFETY%' AND error NOT LIKE '%PROHIBITED%' AND error NOT LIKE '%BLOCKLIST%' AND error NOT LIKE '%חסם%'`, seen('messages', todayStart() - 1)),
     });
   }],
   ['GET', /^mail-guard$/, async (env) => json(await mailGuardList(env))],

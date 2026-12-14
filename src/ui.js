@@ -438,16 +438,16 @@ function render() {
 /** The counters in the menu: open reports, failed tzintukim, blocked addresses. */
 async function refreshCounts() {
   try {
-    const c = await api('counts');
+    const c = await api('counts?seen_messages=' + (store.get('seen_messages') || 0) + '&seen_tzintuk=' + (store.get('seen_tzintuk') || 0));
     const set = (k, n, soft) => { const el = $('[data-count="' + k + '"]'); if (!el) return; el.hidden = !n; el.textContent = n > 99 ? '99+' : n; el.classList.toggle('soft', !!soft); };
     set('reports', c.reports_open);
     set('tzintuk', c.tz_failed);
     set('rules', c.mail_blocks, true);
     set('messages', c.errors_today);
     const m = $('[data-count="messages"]');
-    if (m) { m.title = 'תקלות היום: ' + c.errors_today + ' (לחיצה מציגה אותן)'; m.onclick = (e) => { e.stopPropagation(); state.conv = ''; state.status = 'error'; state.offset = 0; showTab('messages'); }; }
+    if (m) { m.title = 'תקלות חדשות היום: ' + c.errors_today + ' (לחיצה מציגה אותן)'; m.onclick = (e) => { e.stopPropagation(); state.conv = ''; state.status = 'error'; state.offset = 0; showTab('messages'); }; }
     const r = $('[data-count="reports"]'); if (r) r.title = 'פניות פתוחות';
-    const t = $('[data-count="tzintuk"]'); if (t) t.title = 'צינתוקים שנכשלו בשבוע האחרון';
+    const t = $('[data-count="tzintuk"]'); if (t) t.title = 'צינתוקים חדשים שנכשלו';
     const b = $('[data-count="rules"]'); if (b) b.title = 'כתובות מייל חסומות עכשיו';
   } catch (e) { /* the counters are only a help */ }
 }
@@ -455,6 +455,8 @@ async function refreshCounts() {
 function showTab(tab) {
   if (!TABS.some((t) => t[0] === tab)) tab = 'home';
   state.tab = tab; store.set('ai_tab', tab);
+  // opening the tab marks its faults as seen: the counter goes away until a new one comes
+  if (tab === 'messages' || tab === 'tzintuk') { store.set('seen_' + tab, String(Math.floor(Date.now() / 1000))); const el = $('[data-count="' + tab + '"]'); if (el) el.hidden = true; }
   $$('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   const t = TABS.find((x) => x[0] === tab);
   $('#ptitle').innerHTML = ic(t[2]) + esc(t[1]);
@@ -669,7 +671,18 @@ async function drawTzSettings() {
     : t.ext == null ? '<span class="chip danger">לא נמצא ext.ini בנתיב הזה</span>'
     : t.ext.is_ai ? '<span class="chip ok">' + ic('check', ' style="width:12px;height:12px"') + ' זו שלוחת ה-AI</span>' + (t.ext.title ? ' <span class="muted small">' + esc(t.ext.title) + '</span>' : '')
     : '<span class="chip danger">השלוחה מסוג ' + esc(t.ext.type || 'לא ידוע') + ', לא שלוחת ה-AI</span>';
-  box.innerHTML = '<div class="card-h"><h3>' + ic('sliders') + ' הגדרות צינתוק</h3>' + (t.system ? '<span class="muted small">מערכת ' + esc(t.system) + '</span>' : '') + '</div><div class="card-b">' +
+  const e = t.ext;
+  const linkBox = !e ? '' :
+    '<div class="sub-h" style="margin-top:16px;font-weight:650">השלוחה בימות המשיח <span class="muted small" dir="ltr">ivr2:' + esc(t.ai_ext) + '/ext.ini</span></div>' +
+    '<div class="row" style="gap:10px;margin-top:6px;align-items:center;flex-wrap:wrap">' +
+      (e.link_ok ? '<span class="chip ok">' + ic('check', ' style="width:12px;height:12px"') + ' הכתובת מעודכנת</span>'
+        : '<span class="chip warn">הכתובת בשלוחה אינה הכתובת הנוכחית</span><button class="btn primary sm" id="extFix">' + ic('check') + ' עדכון לכתובת הנוכחית</button>') +
+      '<code dir="ltr" class="small" style="word-break:break-all">' + esc(e.link || '(אין api_link)') + '</code></div>' +
+    (e.link_ok ? '' : '<p class="hint">הכתובת הנוכחית: <code dir="ltr">' + esc(e.talk) + '</code></p>') +
+    '<details style="margin-top:10px"><summary class="small" style="cursor:pointer">עריכת ext.ini של השלוחה</summary>' +
+      '<textarea id="extIni" dir="ltr" rows="8" spellcheck="false" style="width:100%;margin-top:8px;font-family:ui-monospace,Consolas,monospace;font-size:13px">' + esc(e.ini) + '</textarea>' +
+      '<div class="row" style="gap:8px;margin-top:8px"><button class="btn sm" id="extSave">' + ic('check') + ' שמירת ext.ini בימות המשיח</button></div></details>';
+  box.innerHTML = '<div class="card-h"><h3>' + ic('sliders') + ' שלוחת ה-AI והצינתוקים</h3></div><div class="card-b">' +
     (t.error ? '<div class="note-box danger">' + ic('alert') + '<div>' + esc(t.error) + '</div></div>' : '') +
     '<div class="grid2"><label class="f">שלוחת ה-AI במערכת<input id="tzExt" dir="ltr" value="' + esc(t.ai_ext) + '" placeholder="למשל 5"></label>' +
     '<label class="f">הזיהוי שממנו יוצא הצינתוק<select id="tzCaller"><option value="">ברירת המחדל של המערכת</option>' +
@@ -677,9 +690,19 @@ async function drawTzSettings() {
       (t.caller_id && !opts.some((o) => o[0] === t.caller_id) ? '<option value="' + esc(t.caller_id) + '" selected>' + esc(t.caller_id) + ' (לא נמצא ברשימה המאושרת)</option>' : '') + '</select></label></div>' +
     '<div class="row" style="gap:10px;margin-top:10px;align-items:center">' + extState + '</div>' +
     '<p class="hint">השלוחה נלמדת אוטומטית מכל שיחה שנכנסת, ואפשר לתקן אותה כאן. הבדיקה קוראת את ה-ext.ini שלה בימות המשיח. הזיהויים ברשימה הם אלה שמאושרים במערכת להוצאת שיחות' + (a ? ' (' + opts.length + ')' : '') + '. צינתוק שיוצא מהמספר של קו ה-AI מאפשר לחזור אליו בלחיצה.</p>' +
-    '<div class="row" style="gap:8px;margin-top:8px"><button class="btn primary sm" id="tzSave">' + ic('check') + ' שמירה</button></div></div>';
+    '<div class="row" style="gap:8px;margin-top:8px"><button class="btn primary sm" id="tzSave">' + ic('check') + ' שמירה</button></div>' + linkBox + '</div>';
   $('#tzSave').onclick = async () => {
-    try { await api('tzintuk/settings', { method: 'PUT', body: { ai_ext: $('#tzExt').value.trim(), caller_id: $('#tzCaller').value } }); toast('נשמר'); drawTzSettings().catch(fail); } catch (e) { fail(e); }
+    try { await api('tzintuk/settings', { method: 'PUT', body: { ai_ext: $('#tzExt').value.trim(), caller_id: $('#tzCaller').value } }); toast('נשמר'); drawTzSettings().catch(fail); } catch (err) { fail(err); }
+  };
+  const fix = $('#extFix');
+  if (fix) fix.onclick = async () => {
+    fix.disabled = true;
+    try { await api('ext-ini', { method: 'PUT', body: { fix_link: true } }); toast('השלוחה עודכנה לכתובת הנוכחית'); drawTzSettings().catch(fail); } catch (err) { fail(err); fix.disabled = false; }
+  };
+  const sv = $('#extSave');
+  if (sv) sv.onclick = async () => {
+    if (!(await ask({ title: 'שמירת ext.ini', text: 'הקובץ יוחלף בשלוחה ' + t.ai_ext + ' בימות המשיח. טעות כאן יכולה להשבית את השלוחה.', ok: 'שמירה' }))) return;
+    try { await api('ext-ini', { method: 'PUT', body: { ini: $('#extIni').value } }); toast('נשמר בימות המשיח'); drawTzSettings().catch(fail); } catch (err) { fail(err); }
   };
 }
 

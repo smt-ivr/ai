@@ -101,6 +101,12 @@ export async function approvedCallerIds(token, fetchImpl = fetch) {
   return { main: local(c.mainDid), secondary: (c.secondaryDids || []).map(local), callerIds: (c.callerIds || []).map(local) };
 }
 
+/** Writes the AI extension's ext.ini (the whole file, as edited on the admin page). */
+export async function writeExtIni(token, path, contents, fetchImpl = fetch) {
+  const d = await api('UploadTextFile', { token, what: `ivr2:${path ? `${path}/` : ''}ext.ini`, contents }, fetchImpl);
+  if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || 'לא הצלחתי לשמור את ext.ini'}`);
+}
+
 /** The AI extension's ext.ini as it is in Yemot (to show that the path is right); null when it cannot be read. */
 export async function readExtIni(token, path, fetchImpl = fetch) {
   const d = await api('GetTextFile', { token, what: `ivr2:${path ? `${path}/` : ''}ext.ini` }, fetchImpl).catch(() => ({}));
