@@ -96,6 +96,9 @@ export const SCHEMA = [
     done_at INTEGER
   )`,
   // Audio jobs (by e-mail or by phone): what was asked and what came of it.
+  // What was looked at in a connected system (a folder listed, a target checked, a file played); changes are in ai_jobs / ai_drafts
+  `CREATE TABLE IF NOT EXISTS ai_sys_log (id INTEGER PRIMARY KEY AUTOINCREMENT, system_id INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT '', who TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS ai_sys_log_at ON ai_sys_log (system_id, at)`,
   `CREATE TABLE IF NOT EXISTS ai_jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     system_id INTEGER,

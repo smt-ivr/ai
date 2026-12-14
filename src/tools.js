@@ -5,7 +5,7 @@ import { cleanConfig, geminiKey } from './data.js';
 import { readUrl, searchWeb, VOICES } from './gemini.js';
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
-import { cleanFolder, isLong, logFailedJob, playableFile, recentJobs, runJob, source as audioOf } from './files.js';
+import { cleanFolder, isLong, logFailedJob, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav } from './wav.js';
 import { askToRing, ringIfAsked } from './tzintuk.js';
@@ -293,11 +293,13 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
       const ctx = { ...base, system: sys };
       if (name === 'list_folder') {
         const info = await folderInfo(sys.token, cleanFolder(args.folder), fetchImpl);
+        await sysLog(env, { system: sys, kind: 'list', detail: `/${cleanFolder(args.folder)}`, via, who });
         return { system: sys.name, folder: args.folder || '/', extension_type: info.typeName, files: info.files.slice(0, 80), system_messages: info.messages.slice(0, 40) };
       }
       if (name === 'check_target') {
         const folder = cleanFolder(args.folder), file = String(args.name ?? '').trim().replace(/\.\w+$/, '');
         const blocked = blockedBy(rulesOfSystem(sys), folder, file);
+        await sysLog(env, { system: sys, kind: 'check', detail: `/${fullPath(folder, file)}${blocked ? ' (חסום)' : ''}`, via, who });
         return { system: sys.name, target: `/${fullPath(folder, file)}`, allowed: !blocked, blocked_reason: blocked || undefined, overwrite_rule: rulesOfSystem(sys).overwrite, ...(await existing(sys.token, folder, file, fetchImpl)) };
       }
       if (name === 'publish_draft') return publishDrafts(env, ctx, args.ids, { overwrite: args.overwrite === true });
@@ -544,6 +546,7 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
         const sys = systems.length === 1 && !args.system ? systems[0] : systems.find((x) => x.name.toLowerCase().includes(String(args.system || '').toLowerCase()) && args.system);
         if (!sys) throw new Error(`יש כמה מערכות (${systems.map((x) => x.name).join(', ')}). שאל מאיזו מערכת להשמיע, ושלח אותה בשדה system`);
         state.play = await playableFile(env, { system: sys, path: args.path, callId, fetchImpl });
+        await sysLog(env, { system: sys, kind: 'play', detail: `/${String(args.path || '').replace(/^\/+/, '')}`, via: 'phone', who: phone });
         return { will_play_after_your_answer: true };
       }
       if (name === 'play_file') { state.play = await filePath(env, { type: args.type, id: args.id, phone, admin }); return { will_play_after_your_answer: true }; }

@@ -75,9 +75,12 @@ async function saveSystem(env, id, b, fetchImpl) {
   const name = String(b.name ?? '').trim().slice(0, 60);
   const token = String(b.token ?? '').trim();
   if (!name) throw new HttpError(400, 'חסר שם למערכת');
+  const old = id ? await first(env, `SELECT token, emails, phones FROM ai_systems WHERE id = ?`, id) : null;
+  if (id && !old) throw new HttpError(404, 'מערכת לא נמצאה');
+  // editing without a new token keeps the saved one (the page never shows it)
+  if (!token && old) return keepToken(env, id, name, b, old);
   if (!/^[\x21-\x7e]{6,300}$/.test(token)) throw new HttpError(400, 'הטוקן לא תקין');
   try { await checkYemot(token, fetchImpl); } catch (e) { if (e instanceof YemotError) throw new HttpError(400, e.message); throw e; }
-  const old = id ? await first(env, `SELECT emails, phones FROM ai_systems WHERE id = ?`, id) : null;
   // the first way of linking (now: clients): kept as it was when the page does not send it
   const { emails, phones } = b.emails == null && b.phones == null ? { emails: old?.emails || '', phones: old?.phones || '' } : contacts(b);
   const rules = JSON.stringify(cleanRules(b.rules || {}));
@@ -88,6 +91,49 @@ async function saveSystem(env, id, b, fetchImpl) {
   }
   const res = await run(env, `INSERT INTO ai_systems (name, token, emails, phones, rules, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, name, token, emails, phones, rules, t, t);
   return { id: res.meta.last_row_id };
+}
+
+async function keepToken(env, id, name, b, old) {
+  const { emails, phones } = b.emails == null && b.phones == null ? { emails: old.emails || '', phones: old.phones || '' } : contacts(b);
+  await run(env, `UPDATE ai_systems SET name = ?, emails = ?, phones = ?, rules = ?, updated_at = ? WHERE id = ?`, name, emails, phones, JSON.stringify(cleanRules(b.rules || {})), nowSec(), id);
+  return { id };
+}
+
+/** The connected systems for the page: never the token itself, with what happened on each. */
+async function systemsView(env) {
+  const since = nowSec() - 30 * 86400;
+  const rows = await all(env, `SELECT s.id, s.name, s.token, s.emails, s.phones, s.rules, s.created_at, s.updated_at,
+    (SELECT COUNT(*) FROM ai_drafts d WHERE d.system_id = s.id AND d.status = 'draft') AS waiting,
+    (SELECT COUNT(*) FROM ai_jobs j WHERE j.system_id = s.id AND j.status = 'ok' AND j.at > ?) AS uploads,
+    (SELECT COUNT(*) FROM ai_jobs j WHERE j.system_id = s.id AND j.status = 'error' AND j.at > ?) AS errors,
+    (SELECT COUNT(*) FROM ai_sys_log l WHERE l.system_id = s.id AND l.at > ?) AS looks,
+    MAX(COALESCE((SELECT MAX(at) FROM ai_jobs j WHERE j.system_id = s.id), 0), COALESCE((SELECT MAX(at) FROM ai_sys_log l WHERE l.system_id = s.id), 0)) AS last
+    FROM ai_systems s ORDER BY s.name`, since, since, since);
+  const clients = await all(env, `SELECT phone, name, system_ids FROM ai_phones WHERE system_ids IS NOT NULL AND system_ids != ''`);
+  return rows.map(({ token, ...x }) => ({ ...x, token_hint: token.includes(':') ? token.split(':')[0] + ':••••' : mask(token),
+    clients: clients.filter((c) => clientSystemIds(c).includes(x.id)).map((c) => ({ phone: c.phone, name: c.name || '' })) }));
+}
+
+// What was done on the systems, newest first: uploads, drafts made / dropped, failures and looks (list, check, play).
+const ACTIVITY = `SELECT * FROM (
+  SELECT 'j' || j.id AS key, j.system_id, j.via, j.who, CASE j.status WHEN 'ok' THEN 'upload' ELSE j.status END AS kind, j.request, j.result AS detail, j.ms, j.at FROM ai_jobs j
+  UNION ALL SELECT 'd' || d.id, d.system_id, d.via, d.who, 'discard', '', '/' || CASE WHEN d.target_folder != '' THEN d.target_folder || '/' ELSE '' END || d.target_file, 0, COALESCE(d.done_at, d.at) FROM ai_drafts d WHERE d.status = 'discarded'
+  UNION ALL SELECT 'l' || l.id, l.system_id, l.via, l.who, l.kind, '', l.detail, 0, l.at FROM ai_sys_log l)`;
+const KINDS = { upload: ['upload'], draft: ['draft', 'discard'], error: ['error'], look: ['list', 'check', 'play'] };
+
+async function activity(env, url) {
+  const q = url.searchParams, where = [], args = [];
+  if (+q.get('system')) { where.push('system_id = ?'); args.push(+q.get('system')); }
+  if (KINDS[q.get('kind')]) { where.push(`kind IN (${KINDS[q.get('kind')].map(() => '?').join(', ')})`); args.push(...KINDS[q.get('kind')]); }
+  if (['phone', 'email', 'admin'].includes(q.get('via'))) { where.push('via = ?'); args.push(q.get('via')); }
+  const text = String(q.get('q') || '').trim().slice(0, 80);
+  if (text) { where.push('(detail LIKE ? OR request LIKE ? OR who LIKE ?)'); args.push(...Array(3).fill(`%${text}%`)); }
+  const offset = Math.max(0, +q.get('offset') || 0), limit = 50;
+  const rows = await all(env, `${ACTIVITY}${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY at DESC, key DESC LIMIT ? OFFSET ?`, ...args, limit + 1, offset);
+  const names = new Map((await all(env, `SELECT s.id, s.name FROM ai_systems s`)).map((s) => [s.id, s.name]));
+  const people = await all(env, `SELECT phone, name, emails FROM ai_phones WHERE (name IS NOT NULL AND name != '') OR (emails IS NOT NULL AND emails != '')`);
+  const nameOf = (who) => { const w = String(who || '').toLowerCase(); const p = people.find((x) => x.phone === who || String(x.emails || '').toLowerCase().split(/[\s,]+/).includes(w)); return p ? p.name || p.phone : ''; };
+  return { items: rows.slice(0, limit).map((r) => ({ ...r, system: names.get(r.system_id) || '', name: r.who === 'admin' ? 'מנהל' : nameOf(r.who) })), more: rows.length > limit, offset };
 }
 
 const mask = (k) => (k ? `${k.slice(0, 4)}…${k.slice(-4)}` : '');
@@ -546,7 +592,8 @@ const ROUTES = [
     return new Response(audio, { headers });
   }],
   // ---- connected Yemot systems (for audio jobs by e-mail and by phone) and the jobs log
-  ['GET', /^systems$/, async (env) => json(await all(env, `SELECT * FROM ai_systems ORDER BY name`))],
+  ['GET', /^systems$/, async (env) => json(await systemsView(env))],
+  ['GET', /^systems\/activity$/, async (env, req, url) => json(await activity(env, url))],
   ['POST', /^systems$/, async (env, req, url, m, ctx) => json(await saveSystem(env, null, await body(req), ctx.fetchImpl), 201)],
   ['PUT', /^systems\/(\d+)$/, async (env, req, url, m, ctx) => json(await saveSystem(env, +m[1], await body(req), ctx.fetchImpl))],
   ['DELETE', /^systems\/(\d+)$/, async (env, req, url, m) => { await run(env, `DELETE FROM ai_systems WHERE id = ?`, +m[1]); return json({ ok: true }); }],

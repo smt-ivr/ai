@@ -1123,7 +1123,7 @@ test('admin: clients with several systems, system rules, and drafts published or
   const token = await loginToken(env);
   const y = fakeYemot();
   await putSetting(env, 'yemot_token', 'own:pw');
-  const req = (method, path, body) => handleAdmin(new Request('https://x/api/' + path, { method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }), env, path, { fetchImpl: y.fetchImpl }).then(async (r) => ({ status: r.status, data: r.headers.get('Content-Type')?.includes('json') ? await r.json() : null }));
+  const req = (method, path, body) => handleAdmin(new Request('https://x/api/' + path, { method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }), env, path.split('?')[0], { fetchImpl: y.fetchImpl }).then(async (r) => ({ status: r.status, data: r.headers.get('Content-Type')?.includes('json') ? await r.json() : null }));
   const s1 = (await req('POST', 'systems', { name: 'א', token: 'aaaa:pw1', rules: { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask' } })).data.id;
   const s2 = (await req('POST', 'systems', { name: 'ב', token: 'bbbb:pw1' })).data.id;
   const systems = (await req('GET', 'systems')).data;
@@ -1154,6 +1154,25 @@ test('admin: clients with several systems, system rules, and drafts published or
   await env.DB.prepare(`UPDATE ai_systems SET emails = 'old@example.com' WHERE id = ?`).bind(s2).run();
   await req('PUT', `systems/${s2}`, { name: 'ב', token: 'bbbb:pw1', rules: {} });
   assert.equal((await env.DB.prepare(`SELECT emails FROM ai_systems WHERE id = ?`).bind(s2).first()).emails, 'old@example.com');
+  // the page never gets the token; saving without one keeps it
+  const listed = (await req('GET', 'systems')).data;
+  assert.ok(listed.every((x) => !('token' in x)));
+  assert.equal(listed.find((x) => x.id === s1).token_hint, 'aaaa:••••');
+  assert.equal(listed.find((x) => x.id === s1).uploads, 1);
+  assert.equal(listed.find((x) => x.id === s1).clients[0].name, 'משה');
+  await req('PUT', `systems/${s2}`, { name: 'ב2', token: '', rules: {} });
+  const kept = await env.DB.prepare(`SELECT name, token FROM ai_systems WHERE id = ?`).bind(s2).first();
+  assert.equal(kept.name, 'ב2'); assert.equal(kept.token, 'bbbb:pw1');
+  // the activity log: a look, drafts, the upload and the discard, newest first, with the client's name
+  await fns.run('list_folder', { folder: '3', system: 'א' });
+  const act = (await req('GET', `systems/activity?system=${s1}`)).data.items;
+  assert.deepEqual([...new Set(act.map((a) => a.kind))].sort(), ['discard', 'draft', 'list', 'upload']);
+  assert.ok(act.every((a) => a.system === 'א'));
+  assert.equal(act.find((a) => a.kind === 'list').name, 'משה');
+  assert.equal(act.find((a) => a.kind === 'upload').name, 'מנהל');
+  const ups = (await req('GET', 'systems/activity?kind=upload')).data.items;
+  assert.equal(ups.length, 1); assert.match(ups[0].detail, /\/3\/007/);
+  assert.equal((await req('GET', 'systems/activity?q=zzz')).data.items.length, 0);
 });
 
 test('a client\u2019s instructions and topics limit: for the client\u2019s phones and e-mails; a phone setting wins', async () => {

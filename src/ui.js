@@ -237,6 +237,23 @@ textarea{width:100%;resize:vertical;line-height:1.6}
 @media (max-width:700px){.msg{padding-inline:14px}.bubble{max-width:95%}}
 .filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center;width:100%}
 .filters select{max-width:100%}
+.filters input[type=search]{flex:1;min-width:180px}
+.sys-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;margin-bottom:14px}
+.sys-grid .card{margin:0}
+.sys-card:hover{border-color:var(--accent)}
+.sys-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:12px 0 10px;text-align:center}
+.sys-stats div{background:var(--line-2);border-radius:10px;padding:8px 4px}
+.sys-stats b{display:block;font-size:18px}
+.sys-stats span{font-size:11.5px;color:var(--muted)}
+.act-day{font-weight:650;color:var(--muted);font-size:12.5px;margin:14px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.act-day:first-child{margin-top:0}
+.act{display:flex;gap:10px;align-items:flex-start;padding:7px 0}
+.act .grow{min-width:0;overflow-wrap:anywhere}
+.act-ic{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--line-2);color:var(--muted)}
+.act-ic svg{width:16px;height:16px}
+.act-ic.ok{background:color-mix(in srgb,var(--ok, #16a34a) 15%,transparent);color:var(--ok, #16a34a)}
+.act-ic.gold{background:color-mix(in srgb,#d97706 15%,transparent);color:#d97706}
+.act-ic.danger{background:color-mix(in srgb,var(--danger, #dc2626) 15%,transparent);color:var(--danger, #dc2626)}
 .conv{display:flex;gap:12px;padding:13px 18px;border-bottom:1px solid var(--line-2);cursor:pointer;align-items:flex-start;transition:background .12s}
 .conv:hover{background:var(--panel-2)}
 .conv:last-child{border-bottom:0}
@@ -388,7 +405,7 @@ function logout() { token = null; store.set('ai_token', null); render(); }
 // and the back button all land in the same place, at the same scroll position.
 function hashOf() {
   let h = state.tab;
-  const sub = state.tab === 'setup' ? state.setup : state.tab === 'rules' ? state.rules : state.tab === 'messages' ? state.conv : '';
+  const sub = state.tab === 'setup' ? state.setup : state.tab === 'rules' ? state.rules : state.tab === 'systems' ? state.systems : state.tab === 'messages' ? state.conv : '';
   if (sub) h += '/' + encodeURIComponent(sub);
   if (state.tab === 'messages' && !state.conv) {
     const q = new URLSearchParams();
@@ -397,6 +414,11 @@ function hashOf() {
     if (state.phone) q.set('phone', state.phone);
     if (state.q) q.set('q', state.q);
     if (state.offset) q.set('offset', state.offset);
+    if (String(q)) h += '?' + q;
+  }
+  if (state.tab === 'systems' && state.act) {
+    const q = new URLSearchParams();
+    for (const k of ['system', 'kind', 'via', 'q', 'offset']) if (state.act[k]) q.set(k, state.act[k]);
     if (String(q)) h += '?' + q;
   }
   return '#' + h;
@@ -419,6 +441,11 @@ function readHash() {
   state.tab = tab;
   if (tab === 'setup') state.setup = sub;
   if (tab === 'rules') state.rules = sub;
+  if (tab === 'systems') {
+    state.systems = sub;
+    const q = new URLSearchParams(query || '');
+    state.act = { system: q.get('system') || '', kind: q.get('kind') || '', via: q.get('via') || '', q: q.get('q') || '', offset: +q.get('offset') || 0 };
+  }
   if (tab === 'messages') {
     const q = new URLSearchParams(query || '');
     state.conv = sub; state.status = q.get('status') === 'error' ? 'error' : 'all'; state.via = q.get('via') || 'all';
@@ -1248,39 +1275,88 @@ const OVERWRITE = [['ask', 'לשאול לפני דריסה'], ['never', 'אף פ
 const lines = (t) => String(t || '').split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean);
 const target = (d) => '/' + (d.target_folder ? d.target_folder + '/' : '') + d.target_file;
 
+const SYS_NAV = [['over', 'סקירה', 'home'], ['activity', 'כל הפעולות', 'reset'], ['uploads', 'העלאות', 'send'], ['list', 'המערכות', 'phone']];
+const SVIA = { email: 'מייל', phone: 'טלפון', admin: 'ממשק' };
+// each kind of action: its name, icon and color
+const ACT = {
+  upload: ['הועלה', 'send', 'ok'], draft: ['נוצרה טיוטה', 'chat', 'gold'], discard: ['טיוטה בוטלה', 'x', ''], error: ['נכשל', 'alert', 'danger'],
+  list: ['צפייה בשלוחה', 'search', ''], check: ['בדיקה לפני העלאה', 'shield', ''], play: ['השמעה מהמערכת', 'phone', ''],
+};
+const ACT_KINDS = [['', 'הכל'], ['upload', 'העלאות'], ['draft', 'טיוטות'], ['error', 'כשלונות'], ['look', 'צפיות והשמעות']];
+
+/** One line of the activity log, in words. */
+function actWhat(a) {
+  let req = {}; try { req = JSON.parse(a.request || '{}'); } catch {}
+  if (a.kind === 'upload') { let r = {}; try { r = JSON.parse(a.detail); } catch {} return (r.uploaded || []).join(', ') + (req.publish ? ' · מטיוטה ' + req.publish + (req.overwrite ? ', עם דריסה' : '') : ''); }
+  if (a.kind === 'draft') {
+    let r = []; try { r = JSON.parse(a.detail); } catch {}
+    const what = [req.source && 'מקור: ' + req.source, req.start != null && 'מ-' + req.start, req.end != null && 'עד ' + req.end, req.split_every && 'חלקים של ' + req.split_every, req.music && 'עם מוזיקה', req.effects && req.effects.length && 'עם אפקטים'].filter(Boolean).join(' · ');
+    return (Array.isArray(r) ? r.map((x) => x.target).join(', ') : '') + (what ? ' — ' + what : '');
+  }
+  if (a.kind === 'error') return a.detail + (req.folder ? ' (יעד: ' + req.folder + ')' : '');
+  return a.detail;
+}
+function actRow(a) {
+  const k = ACT[a.kind] || [a.kind, 'info', ''];
+  const t = new Date(a.at * 1000);
+  return '<div class="act"><div class="act-ic ' + k[2] + '">' + ic(k[1]) + '</div><div class="grow"><div class="msg-h"><b>' + k[0] + '</b>' +
+    (a.system ? '<span class="chip accent">' + esc(a.system) + '</span>' : '') + '<span class="chip">' + (SVIA[a.via] || esc(a.via || '')) + '</span>' +
+    '<span>' + esc(a.name || a.who || '') + (a.name && a.who && a.who !== 'admin' ? ' <span dir="ltr" class="muted">' + esc(a.who) + '</span>' : '') + '</span>' +
+    '<span class="muted">' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') + '</span></div>' +
+    '<div class="small' + (a.kind === 'error' ? ' err' : '') + '">' + (/^(list|check|play|discard)$/.test(a.kind) ? '<span dir="ltr">' + esc(actWhat(a)) + '</span>' : esc(actWhat(a)).replace(/(^|[\s,(])(\/[\w\/.*-]*)/g, '$1<span dir="ltr">$2</span>').replace(/(ext:[\w\/.-]+)/g, '<span dir="ltr">$1</span>')) + '</div></div></div>';
+}
+/** The log grouped by day. */
+function actList(items) {
+  let day = '', out = '';
+  for (const a of items) {
+    const d = new Date(a.at * 1000).toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' });
+    if (d !== day) { day = d; out += '<div class="act-day">' + esc(d) + '</div>'; }
+    out += actRow(a);
+  }
+  return out;
+}
+
 async function viewSystems() {
-  const [systems, drafts, jobs] = await Promise.all([api('systems'), api('drafts'), api('jobs')]);
-  const host = location.hostname.replace(/^www\./, '');
-  const waiting = drafts.filter((d) => d.status === 'draft');
+  state.systems = SYS_NAV.some((x) => x[0] === state.systems) ? state.systems : 'over';
+  state.act = state.act || {};
+  if (state.systems === 'uploads') state.act.kind = 'upload';
+  if (state.systems === 'over' || state.systems === 'list') state.act = {};
+  syncHash();
   const main = $('#main');
-  main.innerHTML = '<div class="note-box info">' + ic('info') + '<div>את המערכות משייכים ל<b>לקוחות</b> (בלשונית "לקוחות"): לכל לקוח הטלפון שלו, המיילים שלו והמערכות שלו. מייל ל-<b dir="ltr">ai@' + esc(host) + '</b> עם קובץ שמע, או שיחה מהטלפון של הלקוח, יוצרים קודם <b>טיוטה</b>: שומעים אותה, ורק אחרי אישור היא עולה לשלוחה. ' +
-    'לכל <b>מערכת</b> קובעים כללים: לאילו שלוחות מותר להעלות, מה חסום תמיד (למשל <span dir="ltr">/M1000</span>), ואם מותר לדרוס קבצים קיימים.</div></div>' +
+  main.innerHTML = '<div class="seg" id="sysNav" style="margin-bottom:14px">' + SYS_NAV.map((x) => '<button data-sec="' + x[0] + '"' + (x[0] === state.systems ? ' class="on"' : '') + '>' + ic(x[2], ' style="width:15px;height:15px;vertical-align:-3px"') + ' ' + x[1] + '</button>').join('') + '</div><div id="sysBody"><div class="card"><div class="card-b"><div class="skel"></div></div></div></div>';
+  $('#sysNav').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (!b) return; state.systems = b.dataset.sec; state.act = {}; viewSystems().catch(fail); };
+  const body = $('#sysBody');
+  if (state.systems === 'over') return sysOverview(body);
+  if (state.systems === 'list') return sysList(body);
+  return sysActivity(body);
+}
+
+async function sysOverview(body) {
+  const [systems, drafts, recent] = await Promise.all([api('systems'), api('drafts'), api('systems/activity')]);
+  const waiting = drafts.filter((d) => d.status === 'draft');
+  const host = location.hostname.replace(/^www\./, '');
+  body.innerHTML =
+    '<div class="sys-grid">' + (systems.length ? systems.map((x) => '<div class="card sys-card click" data-go="' + x.id + '"><div class="card-b">' +
+      '<div class="msg-h"><b style="font-size:1.05em">' + ic('phone') + ' ' + esc(x.name) + '</b><span class="muted small">פעילות אחרונה: ' + (x.last ? ago(x.last) : 'אין עדיין') + '</span></div>' +
+      '<div class="sys-stats"><div><b>' + x.uploads + '</b><span>העלאות</span></div><div><b>' + x.waiting + '</b><span>טיוטות מחכות</span></div><div><b>' + x.errors + '</b><span>כשלונות</span></div><div><b>' + x.looks + '</b><span>צפיות</span></div></div>' +
+      '<div class="muted small">' + (x.clients.length ? 'לקוחות: ' + x.clients.map((c) => esc(c.name || c.phone)).join(', ') : 'אין לקוחות משויכים') + ' · ב-30 הימים האחרונים</div></div></div>').join('')
+      : '<div class="card"><div class="empty">' + ic('phone') + 'עדיין לא חוברו מערכות. מחברים בלשונית "המערכות".</div></div>') + '</div>' +
 
     '<div class="card"><div class="card-h"><h3>' + ic('chat') + ' טיוטות שמחכות לאישור</h3><span class="chip">' + waiting.length + '</span></div>' +
     (waiting.length ? waiting.map((d) => '<div class="msg row"><div class="grow"><div class="msg-h"><b>' + esc(d.client || d.who) + '</b><span class="chip accent">' + esc(d.system || '') + '</span><span dir="ltr">' + esc(target(d)) + '</span>' +
-      (d.seconds ? '<span class="chip">' + d.seconds + ' שנ׳</span>' : '') + '<span>' + fmtDate(d.at) + '</span><span class="chip">' + (d.via === 'email' ? 'מייל' : 'טלפון') + '</span></div></div>' +
+      (d.seconds ? '<span class="chip">' + d.seconds + ' שנ׳</span>' : '') + '<span>' + fmtDate(d.at) + '</span><span class="chip">' + (SVIA[d.via] || '') + '</span></div></div>' +
       '<button class="btn ghost sm" data-dplay="' + d.id + '">' + ic('send') + ' השמעה</button><button class="btn sm primary" data-dpub="' + d.id + '">' + ic('check') + ' העלאה</button><button class="btn ghost sm danger" data-ddel="' + d.id + '">' + ic('x') + ' ביטול</button></div>').join('')
       : '<div class="empty">' + ic('chat') + 'אין טיוטות שמחכות</div>') + '</div>' +
 
-    '<div class="card"><div class="card-h"><h3>' + ic('phone') + ' מערכות</h3><button class="btn primary" id="adds">' + ic('plus') + ' חיבור מערכת</button></div>' +
-    (systems.length ? '<div class="table-wrap"><table><thead><tr><th>מערכת</th><th>שלוחות מותרות</th><th>חסום</th><th class="hide-sm">דריסה</th></tr></thead><tbody>' +
-      systems.map((x) => { let r = {}; try { r = JSON.parse(x.rules || '{}'); } catch {}
-        return '<tr class="click" data-s="' + x.id + '"><td><b>' + esc(x.name) + '</b></td><td dir="ltr" class="small">' + esc((r.allow || []).join(', ') || 'הכל') + '</td><td dir="ltr" class="small">' + esc((r.deny || []).join(', ') || '–') + '</td><td class="hide-sm small">' + esc((OVERWRITE.find((o) => o[0] === (r.overwrite || 'ask')) || [])[1] || '') + '</td></tr>'; }).join('') +
-      '</tbody></table></div>' : '<div class="empty">' + ic('phone') + 'עדיין לא חוברו מערכות</div>') + '</div>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('reset') + ' מה קרה לאחרונה</h3><button class="btn ghost sm" id="allAct">כל הפעולות ←</button></div><div class="card-b">' +
+    (recent.items.length ? actList(recent.items.slice(0, 12)) : '<div class="empty">' + ic('reset') + 'עדיין לא בוצעו פעולות</div>') + '</div></div>' +
+    '<p class="hint">מייל ל-<b dir="ltr">ai@' + esc(host) + '</b> עם קובץ שמע, או שיחה מהטלפון של לקוח, יוצרים קודם טיוטה: שומעים אותה, ורק אחרי אישור היא עולה לשלוחה.</p>';
+  $$('[data-go]', body).forEach((c) => { c.onclick = () => { state.systems = 'activity'; state.act = { system: c.dataset.go }; viewSystems().catch(fail); }; });
+  $('#allAct').onclick = () => { state.systems = 'activity'; state.act = {}; viewSystems().catch(fail); };
+  draftButtons(body);
+}
 
-    '<div class="card"><div class="card-h"><h3>' + ic('reset') + ' פעולות אחרונות</h3></div>' +
-    (jobs.length ? jobs.slice(0, 40).map((j) => {
-      let req = {}; try { req = JSON.parse(j.request); } catch {}
-      let res = j.result; try { const r = JSON.parse(j.result); res = Array.isArray(r) ? r.map((x) => 'טיוטה ' + x.draft + ' ← ' + x.target).join(', ') : (r.uploaded || []).join(', ') + (r.seconds ? ' · ' + r.seconds + ' שנ׳' : ''); } catch {}
-      const st = { ok: ['בוצע', 'ok'], draft: ['טיוטה', 'gold'], error: ['נכשל', 'danger'] }[j.status] || [j.status, ''];
-      return '<div class="msg"><div class="msg-h"><span class="chip">' + (j.via === 'email' ? 'מייל' : j.via === 'admin' ? 'ממשק' : 'טלפון') + '</span><span dir="ltr">' + esc(j.who) + '</span><span>' + fmtDate(j.at) + '</span>' +
-        (j.system ? '<span class="chip accent">' + esc(j.system) + '</span>' : '') + '<span class="chip ' + st[1] + '">' + st[0] + '</span></div>' +
-        '<div class="msg-q small" dir="ltr" style="text-align:right">' + esc(req.publish ? 'העלאת טיוטה ' + req.publish + (req.overwrite ? ' (עם דריסה)' : '') : [req.source, req.folder && '→ ' + req.folder, req.name, req.start != null && 'מ-' + req.start, req.end != null && 'עד ' + req.end, req.split_every && 'חלקים של ' + req.split_every, req.music && 'מוזיקה: ' + req.music.source, req.effects && req.effects.length && 'אפקטים'].filter(Boolean).join(' ')) + '</div>' +
-        '<div class="msg-a' + (j.status === 'error' ? ' err' : '') + '">' + esc(res) + '</div></div>';
-    }).join('') : '<div class="empty">' + ic('reset') + 'עדיין לא בוצעו פעולות</div>') + '</div>';
-
-  $('#adds').onclick = () => openSystem(null);
-  $$('[data-s]', main).forEach((tr) => { tr.onclick = () => openSystem(systems.find((x) => x.id === +tr.dataset.s)); });
+function draftButtons(main) {
   $$('[data-dplay]', main).forEach((b) => { b.onclick = () => playUrl(b, 'drafts/' + b.dataset.dplay + '/audio', 'טיוטה ' + b.dataset.dplay); });
   $$('[data-ddel]', main).forEach((b) => { b.onclick = async () => {
     if (!(await ask({ title: 'ביטול הטיוטה', text: 'הטיוטה לא תעלה למערכת ותימחק.', ok: 'ביטול הטיוטה', danger: true }))) return;
@@ -1301,20 +1377,55 @@ async function viewSystems() {
   }; });
 }
 
+async function sysActivity(body) {
+  const f = state.act;
+  const qs = new URLSearchParams();
+  for (const k of ['system', 'kind', 'via', 'q', 'offset']) if (f[k]) qs.set(k, f[k]);
+  const [systems, r] = await Promise.all([api('systems'), api('systems/activity?' + qs)]);
+  const uploads = state.systems === 'uploads';
+  body.innerHTML = '<div class="card"><div class="card-b"><div class="filters">' +
+    '<select id="afSys"><option value="">כל המערכות</option>' + systems.map((x) => '<option value="' + x.id + '"' + (String(x.id) === String(f.system || '') ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select>' +
+    (uploads ? '' : '<select id="afKind">' + ACT_KINDS.map(([k, t]) => '<option value="' + k + '"' + ((f.kind || '') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>') +
+    '<select id="afVia"><option value="">מכל הדרכים</option>' + Object.keys(SVIA).map((k) => '<option value="' + k + '"' + (f.via === k ? ' selected' : '') + '>' + SVIA[k] + '</option>').join('') + '</select>' +
+    '<input id="afQ" type="search" placeholder="חיפוש שלוחה, קובץ או לקוח" value="' + esc(f.q || '') + '">' +
+    '</div></div></div>' +
+    '<div class="card"><div class="card-b">' + (r.items.length ? actList(r.items) : '<div class="empty">' + ic(uploads ? 'send' : 'reset') + (uploads ? 'אין העלאות' : 'אין פעולות') + ' לפי הסינון הזה</div>') + '</div>' +
+    ((r.offset || r.more) ? '<div class="save-bar">' + (r.offset ? '<button class="btn ghost sm" id="aPrev">→ חדשות יותר</button>' : '') + (r.more ? '<button class="btn ghost sm" id="aNext">ישנות יותר ←</button>' : '') + '</div>' : '') + '</div>';
+  const go = (patch) => { state.act = Object.assign({}, state.act, { offset: 0 }, patch); viewSystems().then(() => window.scrollTo(0, 0)).catch(fail); };
+  $('#afSys').onchange = (e) => go({ system: e.target.value });
+  if ($('#afKind')) $('#afKind').onchange = (e) => go({ kind: e.target.value });
+  $('#afVia').onchange = (e) => go({ via: e.target.value });
+  let tm; $('#afQ').oninput = (e) => { clearTimeout(tm); tm = setTimeout(() => go({ q: e.target.value.trim() }), 400); };
+  if ($('#aPrev')) $('#aPrev').onclick = () => go({ offset: Math.max(0, (f.offset || 0) - 50) });
+  if ($('#aNext')) $('#aNext').onclick = () => go({ offset: (f.offset || 0) + 50 });
+}
+
+async function sysList(body) {
+  const systems = await api('systems');
+  body.innerHTML = '<div class="card"><div class="card-h"><h3>' + ic('phone') + ' המערכות המחוברות</h3><button class="btn primary" id="adds">' + ic('plus') + ' חיבור מערכת</button></div>' +
+    (systems.length ? '<div class="table-wrap"><table><thead><tr><th>מערכת</th><th class="hide-sm">חיבור</th><th>שלוחות מותרות</th><th>חסום</th><th class="hide-sm">דריסה</th><th class="hide-sm">לקוחות</th></tr></thead><tbody>' +
+      systems.map((x) => { let r = {}; try { r = JSON.parse(x.rules || '{}'); } catch {}
+        return '<tr class="click" data-s="' + x.id + '"><td><b>' + esc(x.name) + '</b></td><td class="hide-sm small" dir="ltr">' + esc(x.token_hint) + '</td><td dir="ltr" class="small">' + esc((r.allow || []).join(', ') || 'הכל') + '</td><td dir="ltr" class="small">' + esc((r.deny || []).join(', ') || '–') + '</td><td class="hide-sm small">' + esc((OVERWRITE.find((o) => o[0] === (r.overwrite || 'ask')) || [])[1] || '') + '</td><td class="hide-sm small">' + x.clients.length + '</td></tr>'; }).join('') +
+      '</tbody></table></div>' : '<div class="empty">' + ic('phone') + 'עדיין לא חוברו מערכות</div>') + '</div>' +
+    '<p class="hint">את המערכות משייכים ל<b>לקוחות</b> (בלשונית "לקוחות"). לכל מערכת קובעים כללים: לאילו שלוחות מותר להעלות, מה חסום תמיד (למשל <span dir="ltr">/M1000</span>), ואם מותר לדרוס קבצים קיימים.</p>';
+  $('#adds').onclick = () => openSystem(null);
+  $$('[data-s]', body).forEach((tr) => { tr.onclick = () => openSystem(systems.find((x) => x.id === +tr.dataset.s)); });
+}
+
 function openSystem(x) {
-  const v = x || { name: '', token: '', rules: '{}' };
+  const v = x || { name: '', rules: '{}' };
   let r = {}; try { r = JSON.parse(v.rules || '{}'); } catch {}
   const d = dialog(x ? ic('phone') + ' ' + esc(v.name) : ic('plus') + ' חיבור מערכת',
     '<form id="sfm"><div class="grid2">' +
     '<label class="f">שם המערכת<input name="name" required maxlength="60" value="' + esc(v.name) + '"></label>' +
-    '<label class="f">טוקן (מספר מערכת:סיסמה, או מפתח API)<input name="token" required dir="ltr" value="' + esc(v.token) + '"></label>' +
+    '<label class="f">טוקן (מספר מערכת:סיסמה, או מפתח API)<input name="token"' + (x ? '' : ' required') + ' dir="ltr" autocomplete="off" placeholder="' + (x ? esc(x.token_hint) + ' · להחלפה בלבד' : '') + '"></label>' +
     '</div><div class="section-t">' + ic('shield') + ' כללים</div><div class="grid2">' +
     '<label class="f">שלוחות מותרות (שורה לכל אחת; ריק = הכל)<textarea name="allow" rows="4" dir="ltr" placeholder="/\n3\n4/*">' + esc((r.allow || []).join('\n')) + '</textarea></label>' +
     '<label class="f">חסום תמיד (שלוחה או קובץ, שורה לכל אחד)<textarea name="deny" rows="4" dir="ltr" placeholder="/M1000\n9/*">' + esc((r.deny || []).join('\n')) + '</textarea></label>' +
     '<label class="f">קובץ קיים באותו שם<select name="overwrite">' + OVERWRITE.map(([k, t]) => '<option value="' + k + '"' + ((r.overwrite || 'ask') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
     sw('systemMessages', r.systemMessages !== false, 'מותר להעלות הודעות מערכת', 'קבצי M, למשל M0000 (הפתיח של השלוחה)') +
     '</div><p class="hint"><span dir="ltr">/</span> היא השלוחה הראשית. <span dir="ltr">*</span> פירושו כל דבר: <span dir="ltr">4/*</span> הוא כל השלוחות שבתוך 4, ו-<span dir="ltr">*/M1000</span> הוא M1000 בכל שלוחה. כלל חסימה הוא סופי: לא עוקפים אותו גם כשמבקשים.</p>' +
-    '<p class="hint">הטוקן נבדק מול ימות המשיח לפני השמירה, ונשמר כמו שהוא.</p><p class="err" id="serr"></p></form>',
+    '<p class="hint">' + (x ? 'הטוקן השמור לא מוצג. משאירים ריק כדי להמשיך איתו; טוקן חדש נבדק מול ימות המשיח לפני השמירה.' : 'הטוקן נבדק מול ימות המשיח לפני השמירה.') + '</p><p class="err" id="serr"></p></form>',
     '<button class="btn primary" id="ssave">' + ic('check') + ' שמירה ובדיקה</button>' + (x ? '<button class="btn danger" id="sdel">' + ic('trash') + ' ניתוק המערכת</button>' : ''));
   $('#ssave').onclick = async () => {
     const f = new FormData($('#sfm'));

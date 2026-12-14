@@ -217,6 +217,11 @@ export async function runJob(env, ctx, params) {
   return done(drafts);
 }
 
+/** A look into a system (list, check, play), for the activity log of the admin page; never fails the action. */
+export const sysLog = (env, { system, kind, detail = '', via = '', who = '' }) => (system?.id
+  ? run(env, `INSERT INTO ai_sys_log (system_id, kind, detail, via, who, at) VALUES (?, ?, ?, ?, ?, ?)`, system.id, kind, String(detail).slice(0, 300), via || '', who || '', nowSec()).catch(() => {})
+  : Promise.resolve());
+
 /** A failed job is logged too (the AI tells the caller why). */
 export const logFailedJob = (env, ctx, params, err) => run(env, `INSERT INTO ai_jobs (system_id, via, who, request, result, status, ms, at) VALUES (?, ?, ?, ?, ?, 'error', 0, ?)`,
   ctx.system?.id ?? null, ctx.via, ctx.who, JSON.stringify(params || {}).slice(0, 2000), String(err?.message || err).slice(0, 500), nowSec()).catch(() => {});
