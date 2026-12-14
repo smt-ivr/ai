@@ -1263,8 +1263,8 @@ async function setupConn() {
 
     '<form class="card" id="mailForm"><div class="card-h"><h3>' + ic('mail') + ' מיילים</h3>' + (m.ready ? okChip('מוגדר') : badChip('לא מוגדר')) + '</div><div class="card-b">' +
     '<div class="grid2"><label class="f">מפתח Resend' + (m.has_key ? ' (שמור: ' + esc(m.key_hint) + ')' : '') + '<input name="resend_key" dir="ltr" autocomplete="off" placeholder="' + (m.has_key ? 'להחלפה בלבד' : 're_...') + '"></label>' +
-    '<label class="f">כתובת שולח (הדומיין שלה מאומת ב-Resend)<input name="mail_from" dir="ltr" value="' + esc(m.mail_from || '') + '" placeholder="name@smti.uk"></label></div>' +
-    '<p class="hint">מיילים יוצאים מ-<b dir="ltr">ai@' + esc(m.domain || 'הדומיין') + '</b>, ומיילים שנשלחים לכתובת הזו מגיעים לקו. את הסינון של מי מותר לכתוב קובעים בלשונית "הגבלות והנחיות".</p>' +
+    '<label class="f">השולח: שם וכתובת (הדומיין מאומת ב-Resend)<input name="mail_from" value="' + esc(m.mail_from || '') + '" placeholder="שיחה עם AI &lt;ai@smti.uk&gt;"></label></div>' +
+    '<p class="hint">המיילים יוצאים בשם ומהכתובת שכאן, והתשובות חוזרות אליה. מיילים שנשלחים ל-<b dir="ltr">ai@' + esc(m.domain || 'הדומיין') + '</b> מגיעים לקו. את הסינון של מי מותר לכתוב קובעים בלשונית "הגבלות והנחיות".</p>' +
     '<div class="row" style="gap:8px;margin-top:8px"><button class="btn primary sm">' + ic('check') + ' שמירה</button><button type="button" class="btn sm" id="mtest">' + ic('send') + ' מייל בדיקה למנהל</button></div></div></form>';
   $('#gForm').onsubmit = async (e) => {
     e.preventDefault();

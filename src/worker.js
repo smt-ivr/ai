@@ -10,13 +10,14 @@ import PostalMime from './vendor/postal-mime/postal-mime.js';
 async function sendMail(env, { to, subject, html, text, headers, attachments }) {
   await init(env);
   const [key, from] = await Promise.all([getSetting(env, 'resend_key'), getSetting(env, 'mail_from')]);
-  const domain = /@([^>\s]+)/.exec(from || '')?.[1];
-  if (!key || !domain) throw new Error('שליחת מיילים לא מוגדרת (מפתח Resend וכתובת שולח)');
-  const addr = `ai@${domain}`;
+  // the sender as set on the page ("name <address>"); its address also receives the replies
+  const addr = /([^<\s]+@[^>\s]+)/.exec(from || '')?.[1];
+  if (!key || !addr) throw new Error('שליחת מיילים לא מוגדרת (מפתח Resend וכתובת שולח)');
+  const name = String(from).replace(/<[^>]*>/, '').replace(/["']/g, '').trim() || 'שיחה עם AI';
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: `שיחה עם AI <${addr}>`, to: [to], subject, html, text, reply_to: addr, ...(headers ? { headers } : {}), ...(attachments?.length ? { attachments } : {}) }),
+    body: JSON.stringify({ from: `${name} <${addr}>`, to: [to], subject, html, text, reply_to: addr, ...(headers ? { headers } : {}), ...(attachments?.length ? { attachments } : {}) }),
   });
   if (!res.ok) throw new Error(`שליחת המייל נכשלה (${res.status}): ${(await res.text()).slice(0, 200)}`);
 }
