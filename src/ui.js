@@ -404,7 +404,6 @@ const TABS = [
   ['rules', 'הגבלות והנחיות', 'shield', 'הגדרות'],
   ['setup', 'חיבור והגדרות', 'sliders', 'הגדרות'],
   ['test', 'בדיקה מהדפדפן', 'spark', 'כלים'],
-  ['audio', 'יצירת אודיו', 'send', 'כלים'],
 ];
 
 function render() {
@@ -464,7 +463,7 @@ function showTab(tab) {
   $('#shell').classList.remove('open');
   window.scrollTo(0, 0);
   $('#main').innerHTML = '<div class="card"><div class="card-b"><div class="skel"></div><div class="skel" style="width:70%"></div></div></div>';
-  ({ home: viewHome, messages: viewMessages, reports: viewReports, tzintuk: viewTzintuk, phones: viewPhones, groups: viewGroups, rules: viewRules, test: viewTest, audio: viewAudio, systems: viewSystems, setup: viewSetup })[tab]().catch(fail);
+  ({ home: viewHome, messages: viewMessages, reports: viewReports, tzintuk: viewTzintuk, phones: viewPhones, groups: viewGroups, rules: viewRules, test: viewTest, systems: viewSystems, setup: viewSetup })[tab]().catch(fail);
 }
 
 const phoneLabel = (phone, name) => '<span class="phone">' + esc(phone) + '</span>' + (name ? ' <span class="muted small">' + esc(name) + '</span>' : '');
@@ -1147,55 +1146,6 @@ async function viewTest() {
 }
 
 // ------------------------------------------------------------------ audio from free text
-async function viewAudio() {
-  const [{ config: c }, voices] = await Promise.all([api('config'), api('voices')]);
-  const draft = store.get('ai_audio_prompt') || '';
-  const main = $('#main');
-  main.innerHTML = '<div class="card"><div class="card-h"><h3>' + ic('chat') + ' יצירת קטע אודיו</h3></div><div class="card-b">' +
-    '<p class="hint" style="margin-top:0">כתבו בחופשיות מה ליצור: איך לומר (קול, קצב, הגייה, הפסקות) ואת הטקסט להקראה. הכל נשלח כמו שהוא למודל הקול של Gemini. בקול "אוטומטי" נבחר הקול שמתאים למה שכתבתם (למשל "קול גברי חם"), ואחרת הקול שבוחרים ברשימה.</p>' +
-    '<textarea id="aprompt" rows="12" maxlength="8000" placeholder="למשל: הקרא בקול חם ואיטי את הטקסט הבא: ...">' + esc(draft) + '</textarea>' +
-    '<div class="grid2" style="margin-top:12px">' +
-    '<label class="f">קול<select id="avoice">' + '<option value="auto">אוטומטי: לפי מה שכתוב בבקשה</option>' +
-      '<optgroup label="קולות גברים">' + voices.filter((v) => v.gender === 'גבר').map((v) => '<option value="' + v.name + '"' + (store.get('ai_audio_voice') === v.name ? ' selected' : '') + '>' + v.name + ' · ' + esc(v.sound) + '</option>').join('') + '</optgroup>' +
-      '<optgroup label="קולות נשים">' + voices.filter((v) => v.gender === 'אישה').map((v) => '<option value="' + v.name + '"' + (store.get('ai_audio_voice') === v.name ? ' selected' : '') + '>' + v.name + ' · ' + esc(v.sound) + '</option>').join('') + '</optgroup>' +
-      '</select></label>' +
-    '<label class="f">מודל הקול<input id="amodel" dir="ltr" value="' + esc(c.ttsModel) + '"></label>' +
-    '</div><div class="section-t">' + ic('phone') + ' העלאה לימות המשיח <span class="muted small" style="font-weight:400">לא חובה: ריק = רק יצירה והורדה</span></div><div class="grid2">' +
-    '<label class="f">תיקייה (שלוחה), למשל 1 או 1/2<input id="afolder" dir="ltr" value="' + esc(store.get('ai_audio_folder') || '') + '"></label>' +
-    '<label class="f">שם הקובץ, למשל 000<input id="aname" dir="ltr" value="' + esc(store.get('ai_audio_name') || '') + '"></label>' +
-    '</div><div class="row" style="margin-top:14px"><button class="btn primary" id="ago">' + ic('spark') + ' צור</button><span class="muted small" id="astate"></span></div>' +
-    '<div id="aout" style="margin-top:14px"></div></div></div>';
-  $('#aprompt').oninput = (e) => store.set('ai_audio_prompt', e.target.value);
-  if (!store.get('ai_audio_voice')) $('#avoice').value = 'auto';
-  $('#avoice').onchange = (e) => store.set('ai_audio_voice', e.target.value);
-  $('#ago').onclick = async () => {
-    const btn = $('#ago');
-    const prompt = $('#aprompt').value.trim();
-    if (!prompt) return toast('כתבו מה ליצור', true);
-    const folder = $('#afolder').value.trim(), name = $('#aname').value.trim();
-    store.set('ai_audio_folder', folder || null); store.set('ai_audio_name', name || null);
-    btn.disabled = true; $('#astate').textContent = 'יוצר… (קטע ארוך יכול לקחת עד דקה)';
-    const t0 = Date.now();
-    try {
-      const res = await fetch(API + 'audio', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, voice: $('#avoice').value, model: $('#amodel').value.trim(), folder, name }) });
-      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))).error) || 'שגיאה');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const up = res.headers.get('X-Yemot-Path');
-      const used = voices.find((v) => v.name === res.headers.get('X-Voice'));
-      $('#aout').innerHTML = '<div class="row" style="margin-top:8px"><button class="btn primary" id="aplay">' + ic('send') + ' השמעה</button><a class="btn" href="' + url + '" download="audio.wav">' + ic('down') + ' הורדה</a>' +
-        (up ? '<span class="chip ok">' + ic('check', ' style="width:12px;height:12px"') + ' הועלה לימות המשיח: ' + esc(decodeURIComponent(up)) + '</span>' : '') +
-        (used ? '<span class="chip">' + esc(used.name + ' · ' + used.gender + ', ' + used.sound) + '</span>' : '') +
-        '<span class="muted small">' + ((Date.now() - t0) / 1000).toFixed(1) + ' שנ׳</span></div>';
-      $('#astate').textContent = '';
-      $('#aplay').onclick = () => playBlob(blob, 'האודיו שנוצר', prompt.slice(0, 80), 'audio.wav');
-      playBlob(blob, 'האודיו שנוצר', prompt.slice(0, 80), 'audio.wav');
-    } catch (e) { $('#astate').textContent = ''; fail(e); }
-    btn.disabled = false;
-  };
-}
-
 // ------------------------------------------------------------------ connected systems, clients, drafts and audio jobs
 const OVERWRITE = [['ask', 'לשאול לפני דריסה'], ['never', 'אף פעם לא לדרוס'], ['allow', 'מותר לדרוס']];
 const lines = (t) => String(t || '').split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean);

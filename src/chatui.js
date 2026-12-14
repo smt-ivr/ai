@@ -27,6 +27,7 @@ export const CHAT_PAGE = String.raw`<!doctype html>
   --user:#272545;--shadow:0 6px 24px rgba(0,0,0,.4);
 }
 *{box-sizing:border-box}
+[hidden]{display:none !important}
 html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--ink);font:15.5px/1.65 system-ui,-apple-system,"Segoe UI","Noto Sans Hebrew",Arial,sans-serif;-webkit-font-smoothing:antialiased}
 button{font:inherit;color:inherit;cursor:pointer}
@@ -113,6 +114,13 @@ select.model{border:1px solid var(--line);background:var(--panel);color:var(--in
 .go{border:0;background:var(--accent);color:var(--accent-ink);border-radius:11px;width:38px;height:38px;display:grid;place-items:center}
 .go:disabled{opacity:.4;cursor:default}
 .go.stop{background:var(--ink);color:var(--bg)}
+#audioBar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 6px 2px;border-bottom:1px solid var(--line);margin-bottom:4px}
+#audioBar select,#audioBar input{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:9px;padding:5px 8px;font:inherit;font-size:13px}
+#audioBar input{width:120px;direction:ltr}
+#audioBar input:placeholder-shown{direction:rtl}
+#audioBar .lbl{font-size:13px;color:var(--accent);font-weight:600;display:flex;align-items:center;gap:5px}
+.icon.on{background:var(--accent-soft);color:var(--accent)}
+.msg.audio audio{width:100%;max-width:460px;margin-top:6px}
 .hint{max-width:820px;margin:6px auto 0;text-align:center;font-size:12px;color:var(--muted)}
 .login{min-height:100dvh;display:grid;place-items:center;padding:16px}
 .login form{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:30px 26px;width:100%;max-width:360px;box-shadow:var(--shadow);text-align:center}
@@ -167,13 +175,14 @@ const P = {
   dots: 'M5 12h.01M12 12h.01M19 12h.01', menu: 'M4 7h16M4 12h16M4 17h16', gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15.4H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 9 4.6V4.5a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
   back: 'M10 6l6 6-6 6', globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.8 3.5 5.8 3.5 9s-1 6.2-3.5 9c-2.5-2.8-3.5-5.8-3.5-9s1-6.2 3.5-9z',
   edit: 'M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z', trash: 'M4 7h16M10 11v6M14 11v6M9 7V4h6v3M6 7l1 13h10l1-13', pin: 'M9 4h6l-1 6 4 3H6l4-3zM12 13v7',
+  mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3', down: 'M12 4v12M6 11l6 6 6-6M5 20h14',
   out: 'M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10', x: 'M6 6l12 12M18 6L6 18',
 };
 const ic = (n) => '<svg class="i" viewBox="0 0 24 24"><path d="' + P[n] + '"/></svg>';
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2200); }
 
 let token = store.get('ai_token');
-const S = { chats: [], id: +(store.get('chat_id') || 0) || null, msgs: [], settings: null, models: [], files: [], busy: null, q: '' };
+const S = { audio: false, voices: null, chats: [], id: +(store.get('chat_id') || 0) || null, msgs: [], settings: null, models: [], files: [], busy: null, q: '' };
 
 async function api(path, opt = {}) {
   const res = await fetch(API + path, { method: opt.method || 'GET', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: opt.body ? JSON.stringify(opt.body) : undefined });
@@ -278,9 +287,10 @@ function start() {
     '<label class="toggle" title="חיפוש בגוגל לתשובות עדכניות"><input type="checkbox" id="search">' + ic('globe') + '<span>חיפוש ברשת</span></label>' +
     '<select class="model" id="model" title="מודל"></select></div>' +
     '<div id="msgs"><div class="wrap" id="wrap"></div></div>' +
-    '<div class="composer"><div class="box" id="box"><div class="files" id="files" hidden></div>' +
+    '<div class="composer"><div class="box" id="box"><div id="audioBar" hidden><span class="lbl">' + ic('mic') + 'יצירת אודיו</span><select id="aVoice" title="קול"><option value="auto">קול אוטומטי (לפי הבקשה)</option></select>' +
+    '<input id="aFolder" placeholder="שלוחה (לא חובה)" title="העלאה לימות המשיח: תיקייה, למשל 1/2"><input id="aName" placeholder="שם קובץ" title="שם הקובץ בימות, למשל 000"></div><div class="files" id="files" hidden></div>' +
     '<textarea id="input" rows="1" placeholder="שאלו כל דבר…"></textarea>' +
-    '<div class="row"><button class="icon" id="attach" title="צירוף קובץ או תמונה">' + ic('clip') + '</button><input type="file" id="file" multiple hidden>' +
+    '<div class="row"><button class="icon" id="attach" title="צירוף קובץ או תמונה">' + ic('clip') + '</button><input type="file" id="file" multiple hidden><button class="icon" id="audioBtn" title="יצירת קטע אודיו בקול של Gemini">' + ic('mic') + '</button>' +
     '<span class="sp"></span><button class="go" id="go" title="שליחה (Enter)">' + ic('send') + '</button></div></div>' +
     '<div class="hint">Enter לשליחה · Shift+Enter לשורה חדשה · אפשר להדביק או לגרור תמונות וקבצים</div></div></main></div>';
   $('#newBtn').onclick = () => { openChat(null); closeMenu(); $('#input').focus(); };
@@ -295,6 +305,9 @@ function start() {
   input.onpaste = (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); addFiles(f); } };
   $('#go').onclick = () => (S.busy ? S.busy.abort() : sendMsg());
   $('#attach').onclick = () => $('#file').click();
+  $('#audioBtn').onclick = () => setAudioMode(!S.audio);
+  ['aFolder', 'aName'].forEach((k) => { const el = $('#' + k); el.value = store.get('chat_' + k) || ''; el.oninput = () => store.set('chat_' + k, el.value.trim() || null); });
+  $('#aVoice').onchange = (e) => store.set('chat_aVoice', e.target.value);
   $('#file').onchange = (e) => { addFiles([...e.target.files]); e.target.value = ''; };
   const box = $('#box');
   box.ondragover = (e) => { e.preventDefault(); box.classList.add('drag'); };
@@ -427,6 +440,8 @@ function drawMsgs() {
 }
 function msgHtml(m, idx) {
   const files = (m.files || []).length ? '<div class="files">' + m.files.map((f) => '<span class="chip">' + ic('clip') + esc(f.name) + '</span>').join('') + '</div>' : '';
+  if (m.role === 'audio') return '<div class="msg model audio"><div class="who"><span class="av">' + ic('mic') + '</span>' + esc(m.voice || 'אודיו') + (m.up ? ' · הועלה לימות: ' + esc(m.up) : '') + '</div>' +
+    (m.url ? '<audio controls src="' + m.url + '"></audio><div class="tools"><a class="ghost" style="padding:5px" href="' + m.url + '" download="audio.wav" title="הורדה">' + ic('down') + '</a></div>' : '<div class="bubble md cursor">יוצר אודיו… (קטע ארוך יכול לקחת עד דקה)</div>') + '</div>';
   if (m.role === 'user') return '<div class="msg user">' + files + (m.text ? '<div class="bubble" dir="auto">' + esc(m.text) + '</div>' : '') + '</div>';
   const last = idx === S.msgs.length - 1;
   const src = (m.sources || []).length ? '<div class="src">' + m.sources.map((s) => '<a href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer" title="' + esc(s.url) + '">' + esc(s.title) + '</a>').join('') + '</div>' : '';
@@ -474,6 +489,7 @@ function setBusy(on) {
   go.title = on ? 'עצירה' : 'שליחה (Enter)';
 }
 async function sendMsg() {
+  if (S.audio) return makeAudio();
   const input = $('#input');
   const text = input.value.trim();
   if ((!text && !S.files.length) || S.busy) return;
@@ -529,6 +545,55 @@ async function stream(path, body) {
   S.busy = null; setBusy(false);
   drawMsgs(); scrollEnd();
   loadChats();
+}
+
+// ---------------------------------------------------------------- audio (Gemini's voice; the admin API of the same login)
+async function setAudioMode(on) {
+  S.audio = on;
+  $('#audioBar').hidden = !on;
+  $('#audioBtn').classList.toggle('on', on);
+  $('#attach').hidden = on;
+  $('#input').placeholder = on ? 'מה להקריא ואיך: קול, קצב, הגייה, הפסקות, ואת הטקסט…' : 'שאלו כל דבר…';
+  $('#input').focus();
+  if (on && !S.voices) {
+    try {
+      const res = await fetch(BASE + 'api/voices', { headers: { Authorization: 'Bearer ' + token } });
+      S.voices = await res.json();
+      const sel = $('#aVoice');
+      const grp = (g, label) => '<optgroup label="' + label + '">' + S.voices.filter((v) => v.gender === g).map((v) => '<option value="' + esc(v.name) + '">' + esc(v.name + ' · ' + v.sound) + '</option>').join('') + '</optgroup>';
+      sel.innerHTML = '<option value="auto">קול אוטומטי (לפי הבקשה)</option>' + grp('גבר', 'קולות גברים') + grp('אישה', 'קולות נשים');
+      sel.value = store.get('chat_aVoice') || 'auto';
+    } catch (e) { toast('לא הצלחתי לטעון את הקולות'); }
+  }
+}
+async function makeAudio() {
+  const input = $('#input');
+  const prompt = input.value.trim();
+  if (!prompt || S.busy) return;
+  input.value = ''; grow();
+  const m = { role: 'audio', voice: '' };
+  if (!S.msgs.length) $('#title').textContent = 'אודיו: ' + prompt.slice(0, 50);
+  S.msgs.push({ role: 'user', text: '🎙 ' + prompt, files: [] }, m);
+  drawMsgs(); scrollEnd(true);
+  const ctl = new AbortController();
+  S.busy = ctl; setBusy(true);
+  try {
+    const res = await fetch(BASE + 'api/audio', { method: 'POST', signal: ctl.signal, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: prompt, voice: $('#aVoice').value, folder: $('#aFolder').value.trim(), name: $('#aName').value.trim() }) });
+    if (!res.ok) throw new Error(((await res.json().catch(() => ({}))).error) || ('שגיאה ' + res.status));
+    m.url = URL.createObjectURL(await res.blob());
+    const v = (S.voices || []).find((x) => x.name === res.headers.get('X-Voice'));
+    m.voice = v ? v.name + ' · ' + v.sound : (res.headers.get('X-Voice') || '');
+    const up = res.headers.get('X-Yemot-Path');
+    if (up) m.up = decodeURIComponent(up);
+  } catch (e) {
+    S.msgs.pop();
+    S.msgs.push({ role: 'model', error: 1, text: e.name === 'AbortError' ? '(נעצר)' : e.message });
+  }
+  S.busy = null; setBusy(false);
+  drawMsgs(); scrollEnd(true);
+  const a = $('#wrap').querySelector('.msg.audio:last-child audio');
+  if (a) a.play().catch(() => {});
 }
 
 // ---------------------------------------------------------------- settings
