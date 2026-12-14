@@ -882,6 +882,8 @@ test('editing: a missing folder is asked about, and cut / insert / clean / speed
   for (const voice of Object.keys(W.VOICE_PRESETS)) assert.ok((await len({ voice })) >= 3.9, voice);
   assert.ok(Math.abs((await len({ pitch: -5, clean: {}, compress: 0.6, fade: { in: 0.5, out: 0.5 } })) - 4) < 0.05);
   assert.ok(Math.abs((await len({ sources: ['ext:3/010'], crossfade: 1 })) - 7) < 0.05);
+  // two "people" from one recording: each part its own voice, the length kept
+  assert.ok(Math.abs((await len({ parts: [{ from: 0.5, to: 1.5, voice: 'deep' }, { from: 2.5, to: 3.4, voice: 'child' }] })) - 4) < 0.05);
 });
 
 test('audio jobs by phone: a linked phone gets the file tools for its system; others do not', async () => {

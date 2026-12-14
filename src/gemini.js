@@ -384,7 +384,7 @@ export async function readUrl({ key, cfg, url, request = '', fetchImpl = fetch, 
 /** Where a phrase is said in a recording (Gemini listens): { start, end } in seconds, approximate. */
 /** What is said in a recording: a transcript, or an answer to `request` about it (a summary, who speaks …). */
 export async function describeAudio({ key, cfg, wavBase64, request = '', fetchImpl = fetch }) {
-  const ask = request ? `על ההקלטה: ${String(request).slice(0, 500)}` : 'כתוב מה נאמר בהקלטה (תמלול מלא), ואחר כך שורה אחת: מי מדבר, איך נשמעת ההקלטה (ברורה, רעש, מוזיקה) וכמה זמן בערך.';
+  const ask = request ? `על ההקלטה: ${String(request).slice(0, 500)}` : 'כתוב מה נאמר בהקלטה, משפט בכל שורה עם הזמנים שלו בשניות, בצורה: [3.2-5.8] הטקסט. אחר כך שורה אחת: מי מדבר (ואם יש כמה דוברים, מי אומר מה), ואיך נשמעת ההקלטה (ברורה, רעש, מוזיקה, שקט בהתחלה או בסוף).';
   const res = await fetchImpl(ENDPOINT + encodeURIComponent(cfg.model) + ':generateContent', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },

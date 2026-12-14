@@ -277,6 +277,20 @@ export async function runJob(env, ctx, params) {
   if (params.speed && Number(params.speed) !== 1) audio = timeStretch(audio, Math.max(0.5, Math.min(2, Number(params.speed))));
   if (params.pitch) audio = pitchShift(audio, params.pitch);
   if (params.voice) audio = voicePreset(audio, String(params.voice));
+  if (Array.isArray(params.parts) && params.parts.length) {
+    // each part its own voice (one person recorded all the roles): places found first, then changed from the end
+    const parts = [];
+    for (const p of params.parts.slice(0, 40)) parts.push({ p, place: await placeOf(env, ctx, audio, p) });
+    parts.sort((x, y) => y.place[0] - x.place[0]);
+    for (const { p, place: [from, to] } of parts) {
+      let piece = trim(audio, from, to);
+      if (p.voice) piece = voicePreset(piece, String(p.voice));
+      if (p.pitch) piece = pitchShift(piece, p.pitch);
+      if (p.speed && Number(p.speed) !== 1) piece = timeStretch(piece, Math.max(0.5, Math.min(2, Number(p.speed))));
+      if (p.db) piece = loudness(piece, { normalize: false, db: p.db });
+      audio = splice(audio, piece, from, to);
+    }
+  }
   for (const fx of Array.isArray(params.effects) ? params.effects.slice(0, 6) : []) {
     let { from, to } = fx;
     if (fx.phrase) {
