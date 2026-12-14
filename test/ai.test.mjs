@@ -1646,3 +1646,39 @@ test('offering an answer not heard: off for everyone, on again for one phone', a
   assert.equal((await admin(env, 'GET', 'phones/0507771111', null, token)).data.eff_offer_cut, true);
   assert.match(decodeURIComponent(await call(env, { key, ApiPhone: '0507771111', ApiCallId: 'o3' }, f)), /ניתקתם/);
 });
+
+test('materials: a file sent by mail is kept by name and used by phone; texts are saved; a published file tells how it was made', async () => {
+  globalThis.__wav = await import('../src/wav.js');
+  const { env } = await setup();
+  const y = fakeYemot();
+  await putSetting(env, 'yemot_token', 'own:pw');
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, rules, created_at, updated_at) VALUES ('ראשית', 'own:pw', '', '', '{"overwrite":"always"}', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, system_ids, emails, created_at, updated_at) VALUES ('0501230000', 'לקוח', '1', 'c@example.com', 1, 1)`).run();
+  const { saveMailTakes, systemsFor } = await import('../src/files.js');
+  const wav = globalThis.__wav.encodeWav(new Int16Array(16000).fill(2000), 8000);
+  await saveMailTakes(env, { phone: '0501230000', msgId: '<m1@x>', attachments: [{ filename: 'השיר של החתונה.mp3', mime: 'audio/wav', bytes: wav }], fetchImpl: y.fetchImpl });
+  const fns = callFunctions(env, { cfg: { webSearch: false, musicEnabled: false }, phone: '0501230000', systems: await systemsFor(env, { phone: '0501230000' }), fetchImpl: y.fetchImpl });
+  const list = await fns.run('list_materials', {});
+  assert.equal(list.materials[0].name, 'השיר של החתונה');
+  assert.equal(list.materials[0].from, 'נשלח במייל');
+  const song = list.materials[0].id;
+  // words to keep, found again by a search
+  const words = (await fns.run('save_material', { name: 'המילים לפתיח', text: 'ברוכים הבאים לקו' })).saved;
+  assert.equal((await fns.run('list_materials', { q: 'ברוכים' })).materials[0].id, words);
+  assert.equal((await fns.run('read_material', { id: +words.slice(4) })).text, 'ברוכים הבאים לקו');
+  // the song as the background of a recording; the file made tells its sources
+  const job = await fns.run('audio_job', { source: 'ext:3/007', folder: '3', name: '010', music: { source: song, volume: 40, intro: 5 } });
+  await fns.run('publish_draft', { ids: [job.drafts[0].draft], overwrite: true });
+  const t = await fns.run('check_target', { folder: '3', name: '010' });
+  assert.equal(t.made_by_us[0].how.music.source, song);
+  assert.equal(t.made_by_us[0].how.source, 'ext:3/007');
+  // another client cannot use it
+  const other = callFunctions(env, { cfg: { webSearch: false, musicEnabled: false }, phone: '0509990000', systems: await systemsFor(env, { phone: '0501230000' }), fetchImpl: y.fetchImpl });
+  await assert.rejects(other.run('read_material', { id: +song.slice(4) }), /לא נמצא/);
+  // the admin page: the client's materials, and a text added there
+  const token = await loginToken(env);
+  assert.equal((await admin(env, 'GET', 'phones/0501230000/materials', null, token, y.fetchImpl)).data.length, 2);
+  assert.equal((await admin(env, 'POST', 'phones/0501230000/materials', { name: 'נוסח', text: 'שלום' }, token, y.fetchImpl)).status, 201);
+  await fns.run('update_material', { id: +words.slice(4), delete: true });
+  assert.equal((await fns.run('list_materials', {})).materials.length, 2);
+});

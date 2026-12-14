@@ -141,6 +141,13 @@ export async function source(env, ctx, ref, { background = false } = {}) {
     if (!sys) throw new Error(`טיוטה ${m[1]} בוטלה`);
     return parseWav(new Uint8Array(await download(sys.token, `/${row.target_folder ? `${row.target_folder}/` : ''}${row.target_file}.wav`, ctx.fetchImpl)));
   }
+  if ((m = /^lib:(\d+)$/i.exec(r))) {
+    const row = await getMaterial(env, ctx, m[1]);
+    if (row.kind !== 'audio') throw new Error(`חומר ${m[1]} הוא טקסט, לא קובץ שמע`);
+    if (row.path) return parseWav(new Uint8Array(await download(await yemotToken(env), `${row.path}.wav`, ctx.fetchImpl)));
+    if (row.ref) return source(env, { ...ctx, admin: true }, row.ref, { background });
+    throw new Error(`לחומר ${m[1]} אין קובץ`);
+  }
   if ((m = /^music:(\d+)$/i.exec(r))) {
     const row = await first(env, `SELECT * FROM ai_media WHERE id = ? AND status = 'ready'`, Number(m[1]));
     if (!row || (!ctx.admin && row.phone !== ctx.phone)) throw new Error('קטע המוזיקה לא נמצא');
@@ -153,7 +160,7 @@ export async function source(env, ctx, ref, { background = false } = {}) {
     if (!row?.rec) throw new Error('ההקלטה לא נמצאה');
     return parseWav(new Uint8Array(await download(await yemotToken(env), row.rec, ctx.fetchImpl)));
   }
-  throw new Error(`מקור לא מוכר: ${r}. אפשר attachment:<מספר>, take:<מספר>, draft:<מספר>, ext:<שלוחה>/<קובץ>, music:<מספר>`);
+  throw new Error(`מקור לא מוכר: ${r}. אפשר lib:<מספר>, attachment:<מספר>, take:<מספר>, draft:<מספר>, ext:<שלוחה>/<קובץ>, music:<מספר>`);
 }
 
 /**
@@ -203,6 +210,12 @@ export async function runJob(env, ctx, params) {
   if (params.volume) audio = loudness(audio, { normalize: params.volume.normalize !== false, db: params.volume.db }); // the speech, before the music
   if (params.music?.source) {
     const music = await source(env, { ...ctx, allowSung: params.music.allow_singing === true }, params.music.source, { background: true });
+    const made = /^generate:([\s\S]+)$/i.exec(String(params.music.source));
+    if (made) {
+      // kept, so it can be used again (louder, a longer intro …) without making new music
+      const id = await keepAudio(env, ctx, music, { name: `מוזיקת רקע: ${made[1].trim().slice(0, 60)}`, origin: 'music' }).catch(() => null);
+      if (id) params = { ...params, music: { ...params.music, source: `lib:${id}`, made_from: params.music.source } };
+    }
     audio = mixMusic(audio, music, params.music);
   }
   if (seconds(audio) < 0.3) throw new Error('התוצאה ריקה (פחות משליש שנייה), ולכן לא הועלתה');
@@ -226,13 +239,47 @@ export const sysLog = (env, { system, kind, detail = '', via = '', who = '' }) =
 export const logFailedJob = (env, ctx, params, err) => run(env, `INSERT INTO ai_jobs (system_id, via, who, request, result, status, ms, at) VALUES (?, ?, ?, ?, ?, 'error', 0, ?)`,
   ctx.system?.id ?? null, ctx.via, ctx.who, JSON.stringify(params || {}).slice(0, 2000), String(err?.message || err).slice(0, 500), nowSec()).catch(() => {});
 
+// ------------------------------------------------------------------ the client's materials
+const clip = (s, n) => String(s ?? '').trim().slice(0, n);
+/** Keeps a material of the client. Returns its id. */
+export async function addMaterial(env, { phone, kind = 'audio', name, note = '', text = null, path = null, origin = '', ref = null, seconds: secs = null }) {
+  if (!phone) return null;
+  const t = nowSec();
+  const res = await run(env, `INSERT INTO ai_library (phone, kind, name, note, text, path, origin, ref, seconds, at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    String(phone), kind, clip(name, 120) || 'ללא שם', clip(note, 500), text == null ? null : clip(text, 20000), path, origin, ref, secs, t, t);
+  return res.meta.last_row_id;
+}
+/** The client's materials, newest first (with q: by name, note or text). */
+export function listMaterials(env, phone, { q = '', limit = 40 } = {}) {
+  const like = `%${clip(q, 60)}%`;
+  return all(env, `SELECT id, kind, name, note, substr(COALESCE(text, ''), 1, 300) AS text, length(COALESCE(text, '')) AS text_len, origin, ref, seconds, at FROM ai_library
+    WHERE phone = ? ${q ? 'AND (name LIKE ? OR note LIKE ? OR text LIKE ?)' : ''} ORDER BY id DESC LIMIT ?`, String(phone), ...(q ? [like, like, like] : []), limit);
+}
+/** One material of the client (the admin: anyone's). */
+export async function getMaterial(env, ctx, id) {
+  const row = await first(env, `SELECT * FROM ai_library WHERE id = ?`, Number(id));
+  if (!row || (!ctx.admin && row.phone !== String(ctx.phone || ctx.who))) throw new Error(`חומר ${id} לא נמצא`);
+  return row;
+}
+/** Audio kept as a material: copied into the AI line's own system. */
+export async function keepAudio(env, ctx, audio, { name, note = '', origin }) {
+  const own = await yemotToken(env);
+  if (!own) return null;
+  const path = `/aiq/lib_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  await upload(own, path, encodeWav(audio.samples, audio.rate), ctx.fetchImpl, 'audio/wav');
+  return addMaterial(env, { phone: ctx.phone || ctx.who, kind: 'audio', name, note, path, origin, seconds: Math.round(seconds(audio)) });
+}
+
 /** The caller's recent takes, newest first. */
 export const recentTakes = (env, phone, limit = 5) => all(env, `SELECT id, at, call_id FROM ai_takes WHERE phone = ? ORDER BY id DESC LIMIT ?`, phone, limit);
 
 /** Registers a take (idempotent per call and question). Returns its id. */
-export async function saveTake(env, { phone, callId, qName, path }) {
-  await run(env, `INSERT INTO ai_takes (phone, call_id, q_name, path, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(call_id, q_name) DO NOTHING`, phone, callId, qName, path, nowSec());
-  return (await first(env, `SELECT id FROM ai_takes WHERE call_id = ? AND q_name = ?`, callId, qName)).id;
+export async function saveTake(env, { phone, callId, qName, path, material = true }) {
+  const res = await run(env, `INSERT INTO ai_takes (phone, call_id, q_name, path, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(call_id, q_name) DO NOTHING`, phone, callId, qName, path, nowSec());
+  const id = (await first(env, `SELECT id FROM ai_takes WHERE call_id = ? AND q_name = ?`, callId, qName)).id;
+  // a new recording is kept with the client's materials too
+  if (material && res.meta?.changes) await addMaterial(env, { phone, kind: 'audio', name: `הקלטה ${id}`, origin: 'call', path, ref: `take:${id}` }).catch(() => {});
+  return id;
 }
 
 /**
@@ -269,7 +316,9 @@ export async function saveMailTakes(env, { phone, msgId, attachments, fetchImpl 
   for (const [i, a] of attachments.slice(0, 10).entries()) {
     try {
       const path = await upload(own, `/aiq/mail_${key}_${i + 1}`, a.bytes, fetchImpl, a.mime || 'application/octet-stream', a.filename);
-      ids.push(await saveTake(env, { phone, callId: `mail:${key}`, qName: `a${i + 1}`, path }));
+      const take = await saveTake(env, { phone, callId: `mail:${key}`, qName: `a${i + 1}`, path, material: false });
+      await addMaterial(env, { phone, kind: 'audio', name: String(a.filename || `קובץ ${i + 1}`).replace(/\.\w{2,4}$/, ''), origin: 'mail', path, ref: `take:${take}` });
+      ids.push(take);
     } catch (e) { console.error('[ivr-ai] mail take', e?.message || e); ids.push(null); }
   }
   return ids;

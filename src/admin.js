@@ -8,7 +8,7 @@ import { AiError, ask, listModels, pickVoice, speak, systemText, VOICE_INFO } fr
 import { checkToken as checkYemot, download, remove, upload, yemotToken, YemotError } from './yemot.js';
 import { closeBrowser } from './browser.js';
 import { cleanRules, discardDrafts, draftAudio, publishDrafts } from './drafts.js';
-import { clientSystemIds } from './files.js';
+import { addMaterial, clientSystemIds, listMaterials } from './files.js';
 import { adminEmails, answerReport, cardHtml, closeReport, listReports, sendMail } from './reports.js';
 import { blockMail, mailGuardList, unblockMail } from './mailguard.js';
 import { listDates, phoneLists } from './tzintuk.js';
@@ -470,6 +470,35 @@ const ROUTES = [
     return json({ ok: true });
   }],
   ['DELETE', /^phones\/([^/]+)$/, async (env, req, url, m) => { await run(env, `DELETE FROM ai_phones WHERE phone = ?`, phoneParam(m[1])); return json({ ok: true }); }],
+  // the client's materials (kept by mail and by phone): list, add a text, play, rename, delete
+  ['GET', /^phones\/([^/]+)\/materials$/, async (env, req, url, m) => json(await listMaterials(env, phoneParam(m[1]), { q: url.searchParams.get('q') || '', limit: 200 }))],
+  ['POST', /^phones\/([^/]+)\/materials$/, async (env, req, url, m) => {
+    const b = await body(req);
+    if (!String(b.name || '').trim() || !String(b.text || '').trim()) throw new HttpError(400, 'חסרים שם וטקסט');
+    return json({ id: await addMaterial(env, { phone: phoneParam(m[1]), kind: 'text', name: b.name, note: b.note || '', text: b.text, origin: 'admin' }) }, 201);
+  }],
+  ['GET', /^materials\/(\d+)$/, async (env, req, url, m) => { const row = await first(env, `SELECT * FROM ai_library WHERE id = ?`, +m[1]); if (!row) throw new HttpError(404, 'לא נמצא'); return json(row); }],
+  ['PUT', /^materials\/(\d+)$/, async (env, req, url, m) => {
+    const b = await body(req);
+    const row = await first(env, `SELECT * FROM ai_library WHERE id = ?`, +m[1]);
+    if (!row) throw new HttpError(404, 'לא נמצא');
+    await run(env, `UPDATE ai_library SET name = ?, note = ?, text = ?, updated_at = ? WHERE id = ?`, String(b.name ?? row.name).trim().slice(0, 120) || row.name, String(b.note ?? row.note).slice(0, 500),
+      row.kind === 'text' ? String(b.text ?? row.text ?? '').slice(0, 20000) : row.text, nowSec(), row.id);
+    return json({ ok: true });
+  }],
+  ['DELETE', /^materials\/(\d+)$/, async (env, req, url, m, ctx) => {
+    const row = await first(env, `SELECT * FROM ai_library WHERE id = ?`, +m[1]);
+    if (!row) return json({ ok: true });
+    await run(env, `DELETE FROM ai_library WHERE id = ?`, row.id);
+    if (row.path && !row.ref) await remove(await yemotToken(env), `${row.path}.wav`, ctx.fetchImpl).catch(() => {});
+    return json({ ok: true });
+  }],
+  ['GET', /^materials\/(\d+)\/audio$/, async (env, req, url, m, ctx) => {
+    const row = await first(env, `SELECT path FROM ai_library WHERE id = ? AND kind = 'audio'`, +m[1]);
+    if (!row?.path) throw new HttpError(404, 'הקובץ לא נמצא');
+    try { return new Response(await download(await yemotToken(env), `${row.path}.wav`, ctx.fetchImpl), { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'private, max-age=600' } }); }
+    catch (e) { if (e instanceof YemotError) throw new HttpError(502, e.message); throw e; }
+  }],
   ['POST', /^phones\/([^/]+)\/reset$/, async (env, req, url, m) => {
     const phone = phoneParam(m[1]);
     const t = nowSec();

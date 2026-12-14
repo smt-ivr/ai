@@ -107,7 +107,7 @@ export async function handleEmail(env, parsed, { reply, ctx, fetchImpl = fetch }
     `נושא: ${parsed.subject || ''}`,
     `תוכן:\n${(answering ? replyText(parsed.text) : String(parsed.text || '').replace(/\n>.*$/gs, '')).slice(0, 4000)}`,
     attachments.length
-      ? `קבצים מצורפים:\n${attachments.map((a, i) => `attachment:${i + 1} = ${a.filename} (${Math.round(a.bytes.length / 1024)}KB)${takes[i] ? `, נשמר גם כ-take:${takes[i]}` : ''}`).join('\n')}`
+      ? `קבצים מצורפים (נשמרו גם בחומרים של הלקוח, לשימוש בהמשך גם בטלפון):\n${attachments.map((a, i) => `attachment:${i + 1} = ${a.filename} (${Math.round(a.bytes.length / 1024)}KB)${takes[i] ? `, נשמר גם כ-take:${takes[i]}` : ''}`).join('\n')}`
       : 'אין קבצי שמע מצורפים.',
   ].join('\n\n');
   const createdDrafts = [];
@@ -126,7 +126,7 @@ export async function handleEmail(env, parsed, { reply, ctx, fetchImpl = fetch }
       key, cfg: { ...cfg, maxChars: 3000, timeoutSec: 60, backupModel: '' }, question: request, history, fetchImpl,
       instructions: [
         nowText(),
-        'זו בקשה שהגיעה במייל. בצע אותה בכלים, ואז כתוב תשובה ברורה למייל. טיוטה שנוצרה מצורפת למייל לשמיעה: כתוב לאן היא אמורה לעלות, אם היא תדרוס קובץ קיים, ושכדי להעלות צריך להשיב למייל באישור (ולדריסה, אישור מפורש לדריסה). אם המשתמש כבר אישר טיוטה בשרשור הזה, העלה אותה. אם חסר פרט (באיזו מערכת, לאיזו שלוחה), אל תנחש: כתוב מה חסר.',
+        'זו בקשה שהגיעה במייל. בצע אותה בכלים, ואז כתוב תשובה ברורה למייל. כל מה שנשלח במייל זמין גם בשיחת טלפון (בחומרים השמורים): אם במייל יש טקסט לשימוש בהמשך (מילים לשיר, נוסח), שמור אותו עם save_material ואמור באיזה שם נשמר. טיוטה שנוצרה מצורפת למייל לשמיעה: כתוב לאן היא אמורה לעלות, אם היא תדרוס קובץ קיים, ושכדי להעלות צריך להשיב למייל באישור (ולדריסה, אישור מפורש לדריסה). אם המשתמש כבר אישר טיוטה בשרשור הזה, העלה אותה. אם חסר פרט (באיזו מערכת, לאיזו שלוחה), אל תנחש: כתוב מה חסר.',
         answering ? reportReplyNote(answering, cfg) : '',
         rules.instructions, CALL_NOTE, fns.note, admin ? ADMIN_NOTE : userNote(cfg), info,
         priorityNote([rules.instructions, rules.topics && `מותר לדבר רק על: ${rules.topics}`].filter(Boolean).join('\n')),

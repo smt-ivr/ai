@@ -306,7 +306,7 @@ const PATHS = {
   search: 'M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14zM20 20l-4-4',
   logout: 'M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10',
   trash: 'M4 7h16M10 11v6M14 11v6M9 7V4h6v3M6 7l1 13h10l1-13',
-  edit: 'M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z',
+  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', edit: 'M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z',
   spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
   week: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2',
   today: 'M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8z',
@@ -904,13 +904,13 @@ async function viewPhones() {
 }
 
 // The client's card: tabs inside one form (all saved together), the history apart; the buttons stay in view.
-const PANES = [['main', 'פרטים', 'users'], ['limits', 'הגבלות', 'week'], ['ai', 'AI ונושאים', 'spark'], ['mail', 'מיילים ומערכות', 'mail'], ['hist', 'היסטוריה', 'chat']];
+const PANES = [['main', 'פרטים', 'users'], ['limits', 'הגבלות', 'week'], ['ai', 'AI ונושאים', 'spark'], ['mail', 'מיילים ומערכות', 'mail'], ['lib', 'חומרים', 'folder'], ['hist', 'היסטוריה', 'chat']];
 async function openPhone(phone, pane) {
   const [p, cfg, groups, systems] = await Promise.all([
     phone ? api('phones/' + encodeURIComponent(phone)) : Promise.resolve({ phone: '', name: '', status: 'default', max_q: null, per: null, per_call: null, instructions: '', instr_mode: 'add', has_rules: false, used: 0, total: 0, limit: 0 }),
     api('config').then((r) => r.config), api('groups'), api('systems')]);
   const host = location.hostname.replace(/^www\./, '');
-  const panes = PANES.filter((x) => phone || x[0] !== 'hist');
+  const panes = PANES.filter((x) => phone || (x[0] !== 'hist' && x[0] !== 'lib'));
   let cur = pane || store.get('ai_pane') || 'main';
   if (!panes.some((x) => x[0] === cur)) cur = 'main';
   const opt = (name, list, val) => '<select name="' + name + '">' + list.map(([k, t]) => '<option value="' + k + '"' + (String(val ?? '') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>';
@@ -950,20 +950,21 @@ async function openPhone(phone, pane) {
         : '<p class="hint">עדיין לא חוברו מערכות (בלשונית "מערכות וטיוטות").</p>') +
       '<p class="hint">בשיחה או במייל הלקוח עובד על המערכות שסומנו: קודם נוצרת טיוטה, ורק אחרי אישור היא עולה לשלוחה. עם יותר ממערכת אחת, ה-AI שואל באיזו לטפל.</p>') +
     '<p class="err" id="perr"></p></form>' +
-    (phone ? sec('hist', '<div id="phist"><div class="skel"></div><div class="skel" style="width:70%"></div></div>') : ''),
+    (phone ? sec('hist', '<div id="phist"><div class="skel"></div><div class="skel" style="width:70%"></div></div>') + sec('lib', '<div id="plib"><div class="skel"></div></div>') : ''),
     '<button class="btn primary" id="psave">' + ic('check') + ' שמירה</button>' +
     (phone ? '<button class="btn" id="preset">' + ic('reset') + ' איפוס המונה</button>' +
       (p.has_rules ? '<button class="btn danger" id="pdel">' + ic('trash') + ' הסרת ההגדרות</button>' : '') : ''));
   d.classList.add('wide');
   wirePer(d);
-  let histDone = false;
+  let histDone = false, libDone = false;
   const show = (k) => {
     cur = k; store.set('ai_pane', k);
     $$('#ptabs [data-p]', d).forEach((b) => b.classList.toggle('on', b.dataset.p === k));
     $$('[data-pane]', d).forEach((el) => { el.hidden = el.dataset.pane !== k; });
-    $('#psave').hidden = k === 'hist';
+    $('#psave').hidden = k === 'hist' || k === 'lib';
     $('.dlg-body', d).scrollTop = 0;
     if (k === 'hist' && !histDone) { histDone = true; drawHistory(d, phone).catch(fail); }
+    if (k === 'lib' && !libDone) { libDone = true; drawMaterials(d, phone).catch(fail); }
   };
   $('#ptabs').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) show(b.dataset.p); };
   show(cur);
@@ -991,6 +992,45 @@ async function openPhone(phone, pane) {
   if ($('#pdel')) $('#pdel').onclick = async () => {
     if (!(await ask({ title: 'הסרת ההגדרות', text: 'השם, המצב, ההגבלות וההנחיות האישיות יימחקו, והמספר יחזור להגדרות הכלליות. השאלות נשארות.', ok: 'הסרה', danger: true }))) return;
     try { await api('phones/' + encodeURIComponent(phone), { method: 'DELETE' }); d.close(); toast('ההגדרות הוסרו'); if (state.tab === 'phones') viewPhones().catch(fail); } catch (e) { fail(e); }
+  };
+}
+
+// what the client keeps: files sent by mail, recordings, music made, and texts (words, lyrics)
+const MAT_FROM = { mail: 'נשלח במייל', email: 'נשמר מהמייל', call: 'הוקלט בטלפון', phone: 'נשמר בשיחה', music: 'מוזיקה שנוצרה', admin: 'נוסף כאן' };
+async function drawMaterials(d, phone) {
+  const box = $('#plib', d);
+  const rows = await api('phones/' + encodeURIComponent(phone) + '/materials');
+  box.innerHTML = '<p class="hint" style="margin-top:0">מה שהלקוח שולח במייל, מקליט בשיחה, מוזיקה שנוצרה לו וטקסטים שביקש לשמור. נשמר עד שמוחקים, וזמין לו גם בטלפון וגם במייל (ה-AI מוצא לפי השם).</p>' +
+    (rows.length ? '<div class="card" style="margin:0">' + rows.map((m) => '<div class="msg"><div class="msg-h"><span class="chip ' + (m.kind === 'text' ? 'gold' : 'accent') + '">' + (m.kind === 'text' ? 'טקסט' : 'שמע') + '</span><b>' + esc(m.name) + '</b>' +
+      '<span class="muted small">lib:' + m.id + ' · ' + (MAT_FROM[m.origin] || esc(m.origin || '')) + ' · ' + fmtDate(m.at) + (m.seconds ? ' · ' + m.seconds + ' שנ׳' : '') + '</span><span class="grow"></span>' +
+      (m.kind === 'audio' ? '<button class="btn ghost sm" data-mplay="' + m.id + '">' + ic('send') + ' השמעה</button>' : '') +
+      '<button class="btn ghost sm" data-medit="' + m.id + '">' + ic('edit') + ' עריכה</button><button class="btn ghost icon sm danger" data-mdel="' + m.id + '" title="מחיקה">' + ic('trash') + '</button></div>' +
+      (m.note ? '<div class="small muted">' + esc(m.note) + '</div>' : '') + (m.kind === 'text' && m.text ? '<div class="msg-a" style="white-space:pre-wrap">' + esc(m.text) + (m.text_len > 300 ? '…' : '') + '</div>' : '') + '</div>').join('') + '</div>'
+      : '<div class="empty">' + ic('folder') + 'עוד אין חומרים שמורים</div>') +
+    '<div class="section-t">' + ic('plus') + ' הוספת טקסט</div><div class="grid2"><label class="f">שם<input id="mName" maxlength="120" placeholder="למשל: המילים לשיר"></label></div>' +
+    '<label class="f">הטקסט<textarea id="mText" rows="4"></textarea></label><button class="btn sm primary" id="mAdd" type="button">' + ic('check') + ' שמירה</button>';
+  const again = () => drawMaterials(d, phone).catch(fail);
+  $('#mAdd', box).onclick = async () => {
+    try { await api('phones/' + encodeURIComponent(phone) + '/materials', { method: 'POST', body: { name: $('#mName', box).value, text: $('#mText', box).value } }); toast('נשמר'); again(); } catch (e) { fail(e); }
+  };
+  box.onclick = async (e) => {
+    const pl = e.target.closest('[data-mplay]'), ed = e.target.closest('[data-medit]'), dl = e.target.closest('[data-mdel]');
+    if (pl) playUrl(pl, 'materials/' + pl.dataset.mplay + '/audio', rows.find((x) => x.id === +pl.dataset.mplay).name);
+    if (dl) {
+      if (!(await ask({ title: 'מחיקת החומר', text: 'הלקוח לא יוכל להשתמש בו יותר.', ok: 'מחיקה', danger: true }))) return;
+      try { await api('materials/' + dl.dataset.mdel, { method: 'DELETE' }); toast('נמחק'); again(); } catch (err) { fail(err); }
+    }
+    if (ed) {
+      const m = await api('materials/' + ed.dataset.medit);
+      const row = ed.closest('.msg');
+      row.innerHTML = '<div class="grid2"><label class="f">שם<input class="me-n" maxlength="120" value="' + esc(m.name) + '"></label><label class="f">הערה<input class="me-o" maxlength="500" value="' + esc(m.note || '') + '"></label></div>' +
+        (m.kind === 'text' ? '<label class="f">הטקסט<textarea class="me-t" rows="6">' + esc(m.text || '') + '</textarea></label>' : '') +
+        '<div class="row" style="gap:8px"><button class="btn sm primary me-s" type="button">' + ic('check') + ' שמירה</button><button class="btn sm ghost me-c" type="button">ביטול</button></div>';
+      $('.me-c', row).onclick = again;
+      $('.me-s', row).onclick = async () => {
+        try { await api('materials/' + m.id, { method: 'PUT', body: { name: $('.me-n', row).value, note: $('.me-o', row).value, text: m.kind === 'text' ? $('.me-t', row).value : undefined } }); toast('נשמר'); again(); } catch (err) { fail(err); }
+      };
+    }
   };
 }
 

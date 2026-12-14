@@ -99,6 +99,10 @@ export const SCHEMA = [
   // What was looked at in a connected system (a folder listed, a target checked, a file played); changes are in ai_jobs / ai_drafts
   `CREATE TABLE IF NOT EXISTS ai_sys_log (id INTEGER PRIMARY KEY AUTOINCREMENT, system_id INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT '', who TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS ai_sys_log_at ON ai_sys_log (system_id, at)`,
+  // The client's materials, kept until deleted: audio (sent by mail, recorded, music made) and texts (words, lyrics).
+  // ref: what it is in other tables (take:5); path: the audio in the AI line's own system (no extension).
+  `CREATE TABLE IF NOT EXISTS ai_library (id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', text TEXT, path TEXT, origin TEXT NOT NULL DEFAULT '', ref TEXT, seconds INTEGER, at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS ai_library_phone ON ai_library (phone, id)`,
   `CREATE TABLE IF NOT EXISTS ai_jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     system_id INTEGER,
