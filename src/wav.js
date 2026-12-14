@@ -125,7 +125,7 @@ export function mixMusic(voice, musicIn, { volume = 15, fade = 2, duck = true, i
   if (!music.samples.length) throw new Error('קובץ המוזיקה ריק');
   const pre = Math.round(Math.max(0, Number(intro) || 0) * rate), post = Math.round(Math.max(0, Number(outro) || 0) * rate);
   const total = pre + voice.samples.length + post;
-  const out = new Int16Array(total);
+  const out = new Float32Array(total);
   const gain = Math.max(0, Math.min(100, Number(volume))) / 100;
   const fadeLen = Math.max(1, Math.round(Math.max(0, Number(fade) || 0) * rate));
   const { env, w } = envelope(voice, 50);
@@ -140,10 +140,14 @@ export function mixMusic(voice, musicIn, { volume = 15, fade = 2, duck = true, i
     d += ((speaking ? 0.35 : 1) - d) * 0.0015 * (8000 / rate);
     const f = Math.min(1, i / fadeLen, (total - i) / fadeLen);
     const m = music.samples[i % music.samples.length] * gain * d * f;
-    const s = (vi >= 0 && vi < voice.samples.length ? voice.samples[vi] : 0) + m;
-    out[i] = s > 32767 ? 32767 : s < -32768 ? -32768 : s;
+    out[i] = (vi >= 0 && vi < voice.samples.length ? voice.samples[vi] : 0) + m;
   }
-  return { rate, samples: out };
+  // speech and music together may pass the top: the whole mix a little lower, so nothing is cut (no distortion)
+  let top = 1;
+  for (let i = 0; i < total; i++) { const v = Math.abs(out[i]); if (v > top) top = v; }
+  const k = top > 32767 * 0.95 ? (32767 * 0.95) / top : 1;
+  if (k < 1) for (let i = 0; i < total; i++) out[i] *= k;
+  return { rate, samples: clip(out) };
 }
 
 /** The sample range of from..to seconds (the whole file when both are missing). */
