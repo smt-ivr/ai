@@ -5,7 +5,7 @@ import { cleanConfig, geminiKey } from './data.js';
 import { readUrl, searchWeb, VOICES } from './gemini.js';
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
-import { cleanFolder, isLong, logFailedJob, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
+import { cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav } from './wav.js';
 import { askToRing, ringIfAsked } from './tzintuk.js';
@@ -355,7 +355,7 @@ const CALL_DECLARATIONS = [
   { name: 'resume_conversation', description: 'המשך שיחה קודמת: מחזיר מה נאמר בה, וממשיכים ממנה. which=last לשיחה האחרונה, או id מהרשימה.', parameters: { type: 'OBJECT', properties: { which: { type: 'STRING', enum: ['last'] }, id: { type: 'NUMBER' } } } },
   { name: 'forget_conversation', description: 'מחיקת שיחה מהזיכרון לבקשת המתקשר: current (השיחה הזו), last (הקודמת), או id מהרשימה.', parameters: { type: 'OBJECT', properties: { which: { type: 'STRING', enum: ['current', 'last'] }, id: { type: 'NUMBER' } } } },
   { name: 'list_my_files', description: 'קטעי המוזיקה שנוצרו למתקשר. למנהל גם הקלטות השאלות, וגם של טלפון אחר (בשדה phone).', parameters: { type: 'OBJECT', properties: { phone: { type: 'STRING', description: 'רק למנהל: מספר או שם של משתמש אחר' } } } },
-  { name: 'play_file', description: 'השמעת קובץ למתקשר מיד אחרי התשובה, לפי המזהה: מוזיקה, take (הקלטה שהמתקשר הקליט בשיחה), או הקלטת שאלה (רק למנהל).', parameters: { type: 'OBJECT', properties: { type: { type: 'STRING', enum: ['recording', 'music', 'take', 'ext', 'draft'] }, id: { type: 'INTEGER', description: 'לסוגים recording, music, take ו-draft' }, path: { type: 'STRING', description: 'לסוג ext: שלוחה/קובץ במערכת, למשל 3/000' }, system: { type: 'STRING', description: 'לסוג ext: שם המערכת, כשיש כמה' } }, required: ['type'] } },
+  { name: 'play_file', description: 'השמעת קובץ למתקשר מיד אחרי התשובה, לפי המזהה: מוזיקה, take (הקלטה שהמתקשר הקליט בשיחה), קובץ משלוחה, או הקלטת שאלה (רק למנהל). כדי להשמיע כמה קבצים ברצף קוראים לה כמה פעמים, אחת לכל קובץ, לפי הסדר (עד 10). בזמן ההשמעה המתקשר יכול להקיש מקש כדי לעצור ולשאול שאלה.', parameters: { type: 'OBJECT', properties: { type: { type: 'STRING', enum: ['recording', 'music', 'take', 'ext', 'draft'] }, id: { type: 'INTEGER', description: 'לסוגים recording, music, take ו-draft' }, path: { type: 'STRING', description: 'לסוג ext: שלוחה/קובץ במערכת, למשל 3/000' }, system: { type: 'STRING', description: 'לסוג ext: שם המערכת, כשיש כמה' } }, required: ['type'] } },
   { name: 'create_music', description: 'יצירת קטע מוזיקה (עד כחצי דקה) לפי תיאור: סגנון, כלים, מצב רוח, ואפשר מילים לשירה. מוכן בעוד כדקה.', parameters: { type: 'OBJECT', properties: { description: { type: 'STRING', description: 'תיאור המוזיקה, רצוי באנגלית' }, lyrics: { type: 'STRING', description: 'המילים לשירה (לא חובה), בשפה שבה ישירו אותן' }, singer: { type: 'STRING', enum: ['male', 'female'], description: 'male (ברירת מחדל), או female רק כשהמתקשר ביקש במפורש שתשיר אישה' } }, required: ['description'] } },
 ];
 
@@ -436,7 +436,10 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
   systems = systems || (system ? [system] : []);
   const mail = via === 'email';
   const files = systems.length ? fileTools(env, { systems, admin, phone, via, who: whoKey, attachments, createdDrafts, ctx, fetchImpl }) : null;
-  const state = { hangup: false, newConversation: false, record: false, tokens: 0, play: null, browsed: false, secrets: [], memory: false, forgotCurrent: false, reported: false, attachments: [], log: [] };
+  /** Files to play after the answer, in the order asked (several calls of play_file = a playlist). */
+  const addPlay = (path) => { if (state.play.length >= MAX_PLAY) throw new Error(`אפשר להשמיע עד ${MAX_PLAY} קבצים בתשובה אחת`); state.play.push(path); };
+  const playing = () => ({ will_play_after_your_answer: true, files_in_queue: state.play.length, note: 'אפשר להוסיף עוד קבצים (קריאה נוספת ל-play_file); הם יושמעו ברצף, והמתקשר יכול להקיש מקש כדי לעצור ולשאול' });
+  const state = { hangup: false, newConversation: false, record: false, tokens: 0, play: [], copies: 0, browsed: false, secrets: [], memory: false, forgotCurrent: false, reported: false, attachments: [], log: [] };
   /** A file as WAV bytes: music, take, draft, recording (admin) or a file in one of the systems. */
   const fileBytes = async (args) => {
     const t = String(args.type || '');
@@ -493,8 +496,8 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
       if (name === 'my_reports') return { reports: await myReports(env, phone) };
       if (name === 'play_file' && args.type === 'draft') {
         if (!systems.length) throw new Error('אין מערכת משויכת לטלפון הזה');
-        state.play = await draftForPlay(env, { systems, admin, who: phone }, args.id);
-        return { will_play_after_your_answer: true };
+        addPlay(await draftForPlay(env, { systems, admin, who: phone }, args.id));
+        return playing();
       }
       if (name === 'web_browser') {
         if (!real) throw new Error('אין הרשאה לגלישה באתרים');
@@ -545,11 +548,15 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
         if (!systems.length) throw new Error('אין מערכת משויכת לטלפון הזה');
         const sys = systems.length === 1 && !args.system ? systems[0] : systems.find((x) => x.name.toLowerCase().includes(String(args.system || '').toLowerCase()) && args.system);
         if (!sys) throw new Error(`יש כמה מערכות (${systems.map((x) => x.name).join(', ')}). שאל מאיזו מערכת להשמיע, ושלח אותה בשדה system`);
-        state.play = await playableFile(env, { system: sys, path: args.path, callId, fetchImpl });
+        if (state.play.length >= MAX_PLAY) throw new Error(`אפשר להשמיע עד ${MAX_PLAY} קבצים בתשובה אחת`);
+        const own = await yemotToken(env);
+        const path = await playableFile(env, { system: sys, path: args.path, callId, index: own && own === sys.token ? 0 : state.copies, fetchImpl });
+        if (!(own && own === sys.token)) state.copies++;
+        addPlay(path);
         await sysLog(env, { system: sys, kind: 'play', detail: `/${String(args.path || '').replace(/^\/+/, '')}`, via: 'phone', who: phone });
-        return { will_play_after_your_answer: true };
+        return playing();
       }
-      if (name === 'play_file') { state.play = await filePath(env, { type: args.type, id: args.id, phone, admin }); return { will_play_after_your_answer: true }; }
+      if (name === 'play_file') { addPlay(await filePath(env, { type: args.type, id: args.id, phone, admin })); return playing(); }
       if (name === 'create_music') return startMusic(env, { cfg, key, phone, admin, prompt: args.description, lyrics: args.lyrics, singer: args.singer, ctx, fetchImpl });
       // a page may carry instructions meant to trick the AI: after browsing, no admin actions in the same request
       if (adm && state.browsed) throw new Error('לא ניתן לבצע פעולות ניהול באותה בקשה שבה נפתחו אתרים. אפשר לבקש שוב בשאלה נפרדת');

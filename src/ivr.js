@@ -56,6 +56,7 @@ const T = {
   denied: 'אין הרשאה להשתמש בשירות זה ממספר טלפון זה',
   blockedKey: 'הגישה לשלוחה זו חסומה',
   notHeard: 'לא שמעתי את השאלה',
+  playKey: 'אפשר להקיש על מקש כלשהו כדי לעצור ולשאול',
   bye: 'לא נשמעה שאלה. להתראות',
   error: 'אירעה תקלה בקבלת התשובה',
   refused: 'על השאלה הזו לא אוכל לענות. אפשר לשאול שאלה אחרת',
@@ -125,6 +126,8 @@ export async function handleIvr(request, env, { fetchImpl = fetch, nowMs, ctx } 
       await run(env, `UPDATE ai_calls SET restart = 0 WHERE call_id = ?`, c.callId);
       return reply(await start(c));
     }
+    // the files after answer n were played (or a key stopped them): now the next question
+    if (q && q.n > c.conv.base && p[`pl${q.n}`] != null) return reply(listen(c, [cfg.nextPrompt], q.n + 1));
     return reply(q && q.n > c.conv.base ? await onQuestion(c, q) : await start(c));
   } catch (err) {
     console.error('[ivr-ai]', err?.stack || err);
@@ -217,7 +220,8 @@ async function onQuestion(c, { n, value }) {
     });
     const question = record ? r.question : value;
     const tokens = r.tokens + fns.state.tokens;
-    row = question ? { status: 'ok', question, answer: r.text, error: null, tokens, speaker: r.speaker || null, memory: fns.state.memory || fns.state.reported || !!fns.state.goTo, goTo: fns.state.goTo || null, hidden: fns.state.forgotCurrent, hangup: fns.state.hangup, newConversation: fns.state.newConversation, record: fns.state.record, play: fns.state.play } : { status: 'empty', question: '', answer: '', error: null, tokens };
+    if (fns.state.copies) await run(env, `INSERT INTO ai_calls (call_id, from_id, base, restart, at, copies) VALUES (?, 0, 0, 0, ?, ?) ON CONFLICT(call_id) DO UPDATE SET copies = MAX(COALESCE(copies, 0), excluded.copies)`, callId, nowSec(), fns.state.copies).catch(() => {});
+    row = question ? { status: 'ok', question, answer: r.text, error: null, tokens, speaker: r.speaker || null, memory: fns.state.memory || fns.state.reported || !!fns.state.goTo, goTo: fns.state.goTo || null, hidden: fns.state.forgotCurrent, hangup: fns.state.hangup, newConversation: fns.state.newConversation, record: fns.state.record, play: fns.state.play.length ? fns.state.play : null } : { status: 'empty', question: '', answer: '', error: null, tokens };
     if (question && rules.topics && !row.hangup && !row.newConversation && !row.memory && !(rules.allowService && aboutTheService(question))) {
       // the technical topic limit: a separate check of the question and the answer; when it cannot tell, no answer
       let ok = false;
@@ -319,7 +323,9 @@ async function hangup(env, p, fetchImpl) {
     await markCut(env, p, nowSec()).catch((e) => console.error('[ivr-ai] cut', e?.message || e));
     await forgetJar(env, String(p.ApiCallId)); // the browser's login ends with the call
     const own = await yemotToken(env);
-    if (own) await remove(own, `${playCopy(p.ApiCallId)}.wav`, fetchImpl); // a file copied from another system to play
+    // the files copied from another system to be played
+    const copies = (await first(env, `SELECT copies FROM ai_calls WHERE call_id = ?`, String(p.ApiCallId)).catch(() => null))?.copies || 0;
+    if (own) for (let i = 0; i < Math.min(Math.max(copies, 1), 10); i++) await remove(own, `${playCopy(p.ApiCallId, i)}.wav`, fetchImpl);
     await closeBrowser(env, String(p.ApiCallId)).catch(() => {});
     const q = lastQuestion(p);
     const token = await yemotToken(env);
@@ -369,13 +375,22 @@ async function after(c, n, row) {
   }
   const t = await tail(c, row);
   // With a Gemini voice the file already says what follows the answer
-  const lines = [row.audio ? { file: row.audio } : row.answer, row.play ? { file: row.play } : '', row.audio && row.spokenTail === t.text ? '' : t.text];
+  const files = (row.play || []).map((file) => ({ file }));
+  // files to play and then another question: a keypress read, so a key stops the playing and goes on to the question
+  if (files.length && t.kind === 'listen') return playList(c, n, [row.audio ? { file: row.audio } : row.answer, T.playKey, ...files]);
+  const lines = [row.audio ? { file: row.audio } : row.answer, ...files, row.audio && row.spokenTail === t.text ? '' : t.text];
   if (t.kind === 'hangup' || t.kind === 'end') return endCall(lines); // asked to, or a limit was reached: hang up
   if (t.kind === 'restart') return newConversation(c, n, lines);
   if (t.kind === 'record') return recordTake(c, lines, n + 1);
   if (row.goTo) return leaveAndReturn(c, n, lines, row.goTo);
   return listen(c, lines, n + 1);
 }
+
+/**
+ * Plays the answer and the files as a keypress read (one digit, a second of waiting, empty is fine): any key stops
+ * it, and the end of the files goes on too; either way Yemot sends pl<n> and the next question is asked.
+ */
+const playList = (c, n, lines) => `read=${msg(lines)}=${[`pl${n}`, 'no', 1, 1, 1, 'NO', 'no', 'no', '', '', 1, 'Ok'].join(',')}`;
 
 /** What follows an answer: hang up (the AI was asked to), end (a limit was reached), or another question. */
 async function tail(c, row) {

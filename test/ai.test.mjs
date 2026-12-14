@@ -322,7 +322,12 @@ test('the caller hears an earlier recording of theirs, and gets music made in th
   await putSetting(env, 'cfg', JSON.stringify({ listenMode: 'voice', adminPhones: ['0505656565'] }));
   replies.length = 0;
   script = [{ functionCall: { name: 'list_my_files', args: {} } }, { functionCall: { name: 'play_file', args: { type: 'recording', id: mine } } }, { text: 'הנה ההקלטה.' }];
-  assert.match(await call(env, { ...base, ApiCallId: 'p0', q1: 'תשמיע לי מה ששאלתי' }, f), /^read=t-הנה ההקלטה\.f-\/aiq\/old_1\.t-לשאלה נוספת/);
+  // files are played as a keypress read: a key stops them; then (pl1) the next question
+  assert.match(await call(env, { ...base, ApiCallId: 'p0', q1: 'תשמיע לי מה ששאלתי' }, f), /^read=t-הנה ההקלטה\.t-אפשר להקיש על מקש כלשהו כדי לעצור ולשאול\.f-\/aiq\/old_1=pl1,no,1,1,1,NO,no,no,,,1,Ok$/);
+  assert.match(await call(env, { ...base, ApiCallId: 'p0', q1: 'תשמיע לי מה ששאלתי', pl1: '5' }, f), /^read=t-לשאלה נוספת.*=q2,/);
+  // several files in a row
+  script = [{ functionCall: { name: 'play_file', args: { type: 'recording', id: mine } } }, { functionCall: { name: 'play_file', args: { type: 'recording', id: mine } } }, { text: 'הנה פעמיים.' }];
+  assert.match(await call(env, { ...base, ApiCallId: 'p1', q1: 'תשמיע פעמיים' }, f), /\.f-\/aiq\/old_1\.f-\/aiq\/old_1=pl1,/);
   assert.equal(replies[0].recordings[0].question, 'שאלה ישנה');
   await putSetting(env, 'cfg', JSON.stringify({ listenMode: 'voice' }));
   // someone else's recording is refused
@@ -339,7 +344,7 @@ test('the caller hears an earlier recording of theirs, and gets music made in th
   assert.equal(media.status, 'ready');
   assert.equal(media.path, '/aiq/m_1');
   script = [{ functionCall: { name: 'play_file', args: { type: 'music', id: media.id } } }, { text: 'הנה המוזיקה.' }];
-  assert.match(await call(env, { ...base, ApiCallId: 'm2', q1: 'תשמיע' }, f), /f-\/aiq\/m_1\./);
+  assert.match(await call(env, { ...base, ApiCallId: 'm2', q1: 'תשמיע' }, f), /f-\/aiq\/m_1=pl1,/);
 });
 
 test('every function declaration is well formed (each parameter has a name and a type)', () => {
@@ -380,7 +385,7 @@ test('a regular caller cannot list or play someone else\'s files; an admin can',
   const adm = callFunctions(env, { cfg, admin: true, phone: '0509990000' });
   assert.equal((await adm.run('list_my_files', { phone: '0501111000' })).recordings[0].question, 'של אחר');
   await adm.run('play_file', { type: 'recording', id });
-  assert.equal(adm.state.play, '/aiq/o_1');
+  assert.deepEqual(adm.state.play, ['/aiq/o_1']);
 });
 
 test('groups: settings for members, a member own setting wins, and a shared limit for the whole group', async () => {
@@ -862,7 +867,7 @@ test('audio jobs by phone: a linked phone gets the file tools for its system; ot
   const done = await linked.run('audio_job', { source: 'ext:3/007', folder: '4', name: '001' });
   assert.deepEqual(done.drafts.map((d) => d.target), ['/4/001']);
   await linked.run('play_file', { type: 'draft', id: done.drafts[0].draft });
-  assert.equal(linked.state.play, `/aiq/dr_${done.drafts[0].draft}`);
+  assert.deepEqual(linked.state.play, [`/aiq/dr_${done.drafts[0].draft}`]);
   assert.deepEqual((await linked.run('publish_draft', { ids: [done.drafts[0].draft] })).published.map((x) => x.uploaded), ['/4/001']);
   const other = callFunctions(env, { cfg: { webSearch: false, musicEnabled: false }, phone: '0500000000', system: null });
   assert.ok(!other.declarations.some((d) => d.name === 'audio_job'));
@@ -898,7 +903,7 @@ test('record now: the caller records to # , the take is kept, then uploaded and 
   steps.push({ functionCall: { name: 'play_file', args: { type: 'take', id: take.id } } }, { text: 'הנה מה שהקלטת.' });
   const r3 = await call(env, { ...base, q1: 'x', q2: 'x', q3: 'תשמיע לי' }, f);
   assert.match(asked.at(-2).systemInstruction.parts[0].text, new RegExp(`take:${take.id} \\(הוקלט בשיחה הזו`));
-  assert.match(r3, /^read=t-הנה מה שהקלטת\.f-\/aiq\/rec1_2\./);
+  assert.match(r3, /^read=t-הנה מה שהקלטת\.t-אפשר להקיש[^.]*\.f-\/aiq\/rec1_2=pl3,/);
   steps.push({ functionCall: { name: 'audio_job', args: { source: `take:${take.id}`, folder: '4', start: 1 } } }, { text: 'הטיוטה מוכנה לשלוחה 4 כקובץ 000. להעלות?' });
   const r4 = await call(env, { ...base, q1: 'x', q2: 'x', q3: 'x', q4: 'תעלה לשלוחה 4 בלי השנייה הראשונה' }, f);
   assert.match(r4, /^read=t-הטיוטה מוכנה/);
@@ -935,7 +940,7 @@ test('playing a file that is in the linked system: as is in the same system, cop
   assert.ok(y.files.has('/aiq/c1_play.wav'));
   const fns = callFunctions(env, { cfg: { webSearch: false, musicEnabled: false }, phone: '0507771111', callId: 'c2', system: { id: 1, name: 'x', token: 'own:pw' }, fetchImpl: y.fetchImpl });
   await fns.run('play_file', { type: 'ext', path: '3/000' });
-  assert.equal(fns.state.play, '/3/000');
+  assert.deepEqual(fns.state.play, ['/3/000']);
   const none = callFunctions(env, { cfg: { webSearch: false, musicEnabled: false }, phone: '0500000000', callId: 'c3', system: null });
   await assert.rejects(() => none.run('play_file', { type: 'ext', path: '3/000' }), /אין מערכת/);
 });
