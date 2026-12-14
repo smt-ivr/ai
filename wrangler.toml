@@ -1,0 +1,28 @@
+name = "ai"
+main = "src/worker.js"
+compatibility_date = "2026-10-01"
+# fetch() goes out like a regular client, so pages on this same domain served by other Workers are reached too
+# (the AI reads web pages for callers: src/web.js).
+compatibility_flags = ["global_fetch_strictly_public", "nodejs_compat"]
+workers_dev = true
+
+# Served at smti.uk/ai (the admin page at /ai/, the phone line at /ai/talk).
+routes = [{ pattern = "smti.uk/ai*", zone_name = "smti.uk" }]
+
+# A real browser (Cloudflare Browser Rendering): pages with JavaScript, logins (src/browser.js).
+[browser]
+binding = "BROWSER"
+
+# The data stays in the zmanim D1 database, in its own ai_* tables (the account's database limit is reached,
+# and the tables were there from the start). Only this Worker uses the ai_* tables.
+[[d1_databases]]
+binding = "AI_DB"
+database_name = "zmanim"
+database_id = "978af130-5d6b-407e-9b9e-85a85ac785ce"
+
+[vars]
+# The path prefix on the shared domain. The workers.dev address works at the root too.
+BASE_PATH = "/ai"
+
+[observability]
+enabled = true
