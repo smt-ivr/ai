@@ -848,6 +848,42 @@ test('mail guard: an unknown address gets a fixed answer without the AI; a flood
   assert.equal(replies.length, n); // silent, and no block without a limit
 });
 
+test('editing: a missing folder is asked about, and cut / insert / clean / speed / voice change work', async () => {
+  const W = await import('../src/wav.js');
+  globalThis.__wav = W;
+  const { env } = await setup();
+  const y = fakeYemot();
+  // speech-like: tones with pauses, 4 seconds
+  const sp = new Int16Array(4 * 8000).map((_, i) => { const t = i / 8000; return (t > 0.6 && t < 1.4) || (t > 2.6 && t < 3.3) ? 7000 * Math.sin(2 * Math.PI * 200 * t) : 30 * Math.sin(2 * Math.PI * 50 * t); });
+  y.files.set('/3/010.wav', W.encodeWav(sp, 8000));
+  const fetchImpl = async (url, opts) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('GetIVR2Dir') && /^\/?041$/.test(u.searchParams.get('path'))) return new Response(JSON.stringify({ responseStatus: 'ERROR', message: 'not found' }));
+    return y.fetchImpl(url, opts);
+  };
+  await putSetting(env, 'yemot_token', '0770000000:pw');
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, created_at, updated_at) VALUES ('בית', '0770000000:pw', '', '', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, system_ids, created_at, updated_at) VALUES ('0507771111', '1', 1, 1)`).run();
+  const { systemFor } = await import('../src/files.js');
+  const fns = callFunctions(env, { cfg: { webSearch: false, musicEnabled: false }, phone: '0507771111', system: await systemFor(env, { phone: '0507771111' }), fetchImpl });
+  const job = fns.declarations.find((d) => d.name === 'audio_job');
+  for (const k of ['remove', 'insert', 'replace', 'clean', 'silence', 'speed', 'pitch', 'voice', 'new_folder']) assert.ok(job.parameters.properties[k], k);
+  assert.ok(fns.declarations.some((d) => d.name === 'describe_file'));
+  await assert.rejects(() => fns.run('audio_job', { source: 'ext:3/010', folder: '041' }), /לא קיימת/);
+  assert.equal((await fns.run('audio_job', { source: 'ext:3/010', folder: '041', new_folder: true })).drafts[0].target, '/041/000');
+  const len = async (args) => {
+    const d = (await fns.run('audio_job', { source: 'ext:3/010', folder: '3', ...args })).drafts[0];
+    return W.seconds(W.parseWav(y.files.get(`/aiq/dr_${d.draft}.wav`)));
+  };
+  assert.ok(Math.abs((await len({ remove: [{ from: 1, to: 2 }] })) - 3) < 0.05);
+  assert.ok(Math.abs((await len({ insert: [{ source: 'ext:3/010', at: 'end', gap: 0 }] })) - 8) < 0.05);
+  assert.ok((await len({ silence: { trim: true } })) < 3.2);
+  assert.ok(Math.abs((await len({ speed: 2 })) - 2) < 0.05);
+  for (const voice of Object.keys(W.VOICE_PRESETS)) assert.ok((await len({ voice })) >= 3.9, voice);
+  assert.ok(Math.abs((await len({ pitch: -5, clean: {}, compress: 0.6, fade: { in: 0.5, out: 0.5 } })) - 4) < 0.05);
+  assert.ok(Math.abs((await len({ sources: ['ext:3/010'], crossfade: 1 })) - 7) < 0.05);
+});
+
 test('audio jobs by phone: a linked phone gets the file tools for its system; others do not', async () => {
   globalThis.__wav = await import('../src/wav.js');
   const { env } = await setup();

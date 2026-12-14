@@ -382,6 +382,23 @@ export async function readUrl({ key, cfg, url, request = '', fetchImpl = fetch, 
 }
 
 /** Where a phrase is said in a recording (Gemini listens): { start, end } in seconds, approximate. */
+/** What is said in a recording: a transcript, or an answer to `request` about it (a summary, who speaks …). */
+export async function describeAudio({ key, cfg, wavBase64, request = '', fetchImpl = fetch }) {
+  const ask = request ? `על ההקלטה: ${String(request).slice(0, 500)}` : 'כתוב מה נאמר בהקלטה (תמלול מלא), ואחר כך שורה אחת: מי מדבר, איך נשמעת ההקלטה (ברורה, רעש, מוזיקה) וכמה זמן בערך.';
+  const res = await fetchImpl(ENDPOINT + encodeURIComponent(cfg.model) + ':generateContent', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: wavBase64 } }, { text: `${ask}\nמה שלא ברור או קטוע סמן ב-"…" ואל תנחש. ענה בעברית.` }] }],
+      generationConfig: { temperature: 0 },
+    }),
+    signal: AbortSignal.timeout(60000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new AiError(`Gemini ${res.status}: ${data?.error?.message || 'שגיאה'}`);
+  return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim() || 'לא הצלחתי לשמוע מה נאמר';
+}
+
 export async function findPhrase({ key, cfg, wavBase64, phrase, fetchImpl = fetch }) {
   const res = await fetchImpl(ENDPOINT + encodeURIComponent(cfg.model) + ':generateContent', {
     method: 'POST',

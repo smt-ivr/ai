@@ -5,9 +5,9 @@
 // to e-mail addresses and phones: mail from a linked address, or a call from a linked phone, works on that system.
 import { all, first, listOf, moveClients, nowSec, phoneOfEmail, run } from './data.js';
 import { base64, download, remove, upload, yemotToken } from './yemot.js';
-import { findPhrase, makeMusic } from './gemini.js';
+import { findPhrase, makeMusic, speak, VOICES } from './gemini.js';
 import { geminiKey, getConfig } from './data.js';
-import { echo, encodeWav, join, loudness, mixMusic, parseWav, reverb, seconds, split, trim } from './wav.js';
+import { clean, compress, crossJoin, echo, encodeWav, fade, join, loudness, mixMusic, parseWav, pitchShift, reverb, seconds, splice, split, timeStretch, trim, trimSilence, voicePreset } from './wav.js';
 import { blockedBy, makeDraft, rulesOfSystem } from './drafts.js';
 
 const API = 'https://www.call2all.co.il/ym/api/';
@@ -102,6 +102,35 @@ const plainUpload = (p) => /^attachment:/i.test(String(p.source ?? '')) && !(Arr
  * Resolves a source to audio: "attachment:2" (of the e-mail), "ext:3/000" (a file in the system), "music:5"
  * (music the AI made), "recording:12" (a recorded question; admins only).
  */
+/** A text read aloud by the AI voice (ctx.voice: one of VOICES; a style can be written before the text). */
+async function spoken(env, ctx, text) {
+  const cfg = await getConfig(env);
+  const voice = VOICES.find((v) => v.toLowerCase() === String(ctx.voice || '').toLowerCase()) || cfg.ttsVoice;
+  const key = await geminiKey(env);
+  const say = () => speak({ key, cfg: { ...cfg, ttsVoice: voice }, text: String(text).trim(), fetchImpl: ctx.fetchImpl, timeoutMs: 90000 });
+  let bytes;
+  try { bytes = await say(); } catch { bytes = await say(); }
+  return parseWav(bytes);
+}
+
+/** Does the folder exist in the system? null when it could not be checked. */
+async function folderExists(token, folder, fetchImpl = fetch) {
+  if (!folder) return true;
+  let d;
+  try {
+    const res = await fetchImpl(`${API}GetIVR2Dir?${new URLSearchParams({ token, path: folder })}`, { signal: AbortSignal.timeout(15000) });
+    d = await res.json();
+  } catch { return null; }
+  return d?.responseStatus === 'OK';
+}
+
+/** Where in the recording: seconds, or the words (found by listening). Returns [from, to]. */
+async function placeOf(env, ctx, audio, { phrase, from, to }) {
+  if (!phrase) return [Number(from) || 0, to == null || to === '' ? seconds(audio) : Number(to)];
+  const at = await findPhrase({ key: await geminiKey(env), cfg: await getConfig(env), wavBase64: base64(encodeWav(audio.samples, audio.rate)), phrase, fetchImpl: ctx.fetchImpl });
+  return [Math.max(0, at.start - 0.08), Math.min(seconds(audio), at.end + 0.08)];
+}
+
 export async function source(env, ctx, ref, { background = false } = {}) {
   const r = String(ref ?? '').trim();
   let m;
@@ -115,6 +144,7 @@ export async function source(env, ctx, ref, { background = false } = {}) {
     const { bytes, mime } = made;
     return toWav(ctx.system.token, bytes, mime, /mpeg|mp3/i.test(mime) ? 'music.mp3' : 'music.wav', ctx.fetchImpl, { wait: ctx.waitMs ?? 1500 });
   }
+  if ((m = /^say:([\s\S]{1,4000})$/i.exec(r))) return spoken(env, ctx, m[1]);
   if ((m = /^attachment:(\d+)$/i.exec(r))) {
     const a = (ctx.attachments || [])[Number(m[1]) - 1];
     if (!a) throw new Error(`אין קובץ מצורף מספר ${m[1]}`);
@@ -143,7 +173,7 @@ export async function source(env, ctx, ref, { background = false } = {}) {
   }
   if ((m = /^lib:(\d+)$/i.exec(r))) {
     const row = await getMaterial(env, ctx, m[1]);
-    if (row.kind !== 'audio') throw new Error(`חומר ${m[1]} הוא טקסט, לא קובץ שמע`);
+    if (row.kind !== 'audio') { if (!String(row.text || '').trim()) throw new Error(`חומר ${m[1]} ריק`); return spoken(env, ctx, row.text); } // a text: read aloud
     if (row.path) return parseWav(new Uint8Array(await download(await yemotToken(env), `${row.path}.wav`, ctx.fetchImpl)));
     if (row.ref) return source(env, { ...ctx, admin: true }, row.ref, { background });
     throw new Error(`לחומר ${m[1]} אין קובץ`);
@@ -172,6 +202,9 @@ export async function runJob(env, ctx, params) {
   if (params.folder == null || String(params.folder).trim() === '') throw new Error('לא נאמר לאיזו שלוחה להעלות (לשלוחה הראשית: /)');
   const folder = cleanFolder(params.folder);
   const rules = rulesOfSystem(ctx.system);
+  if (folder && params.new_folder !== true && (await folderExists(ctx.system.token, folder, ctx.fetchImpl)) === false) {
+    throw new Error(`השלוחה ${folder} לא קיימת במערכת. ייתכן שהמספר הובן לא נכון (למשל "ארבע אחת" היא 41, ולא 4/1 או 041). שאל את המשתמש לאיזו שלוחה התכוון (אפשר לבדוק עם list_folder), ורק אם הוא אומר שרוצים שלוחה חדשה הפעל שוב עם new_folder=true.`);
+  }
   const name = String(params.name ?? '').trim().replace(/\.\w+$/, '');
   if (name && !/^[\w\-]{1,60}$/.test(name)) throw new Error(`שם קובץ לא תקין: ${name}`);
   if (name) { const why = blockedBy(rules, folder, name); if (why) throw new Error(why); }
@@ -194,8 +227,34 @@ export async function runJob(env, ctx, params) {
   const list = [params.source, ...(Array.isArray(params.sources) ? params.sources : [])].filter((x) => x != null && String(x).trim()).slice(0, 10);
   if (!list.length) throw new Error('לא נאמר מאיזה קובץ (source)');
   // several sources: one after the other (e.g. a sentence before the message); the cut is on the result
-  let audio = list.length > 1 ? join(await Promise.all(list.map((x) => source(env, ctx, x))), { gap: params.gap ?? 0.3 }) : await source(env, ctx, list[0]);
+  if (params.tts_voice) ctx = { ...ctx, voice: params.tts_voice };
+  const loaded = await Promise.all(list.map((x) => source(env, ctx, x)));
+  let audio = loaded.length === 1 ? loaded[0] : Number(params.crossfade) > 0 ? crossJoin(loaded, Math.min(5, Number(params.crossfade))) : join(loaded, { gap: params.gap ?? 0.3 });
   if (params.start != null || params.end != null) audio = trim(audio, params.start, params.end);
+  // editing inside: remove / replace / insert. All places are found on the same recording, then done from the end
+  const edits = [];
+  for (const r of Array.isArray(params.remove) ? params.remove.slice(0, 10) : []) edits.push({ place: await placeOf(env, ctx, audio, r), with: null });
+  for (const r of Array.isArray(params.replace) ? params.replace.slice(0, 10) : []) edits.push({ place: await placeOf(env, ctx, audio, r), with: r.source });
+  for (const r of Array.isArray(params.insert) ? params.insert.slice(0, 10) : []) {
+    let t;
+    if (r.after_phrase) t = (await placeOf(env, ctx, audio, { phrase: r.after_phrase }))[1];
+    else if (r.before_phrase) t = (await placeOf(env, ctx, audio, { phrase: r.before_phrase }))[0];
+    else if (r.at === 'end') t = seconds(audio);
+    else t = Number(r.at) || 0;
+    edits.push({ place: [t, t], with: r.source, pad: r.gap ?? 0.25 });
+  }
+  edits.sort((x, y) => y.place[0] - x.place[0]);
+  for (const e of edits) {
+    if (!e.with) { audio = splice(audio, null, ...e.place); continue; }
+    let piece = await source(env, ctx, e.with);
+    if (e.pad) { const p = Math.round(Math.min(2, Number(e.pad)) * piece.rate); const s = new Int16Array(piece.samples.length + 2 * p); s.set(piece.samples, p); piece = { rate: piece.rate, samples: s }; }
+    audio = splice(audio, piece, ...e.place);
+  }
+  if (params.clean) audio = clean(audio, typeof params.clean === 'object' ? params.clean : {});
+  if (params.silence) audio = trimSilence(audio, { trim: params.silence.trim !== false, maxPause: params.silence.max_pause });
+  if (params.speed && Number(params.speed) !== 1) audio = timeStretch(audio, Math.max(0.5, Math.min(2, Number(params.speed))));
+  if (params.pitch) audio = pitchShift(audio, params.pitch);
+  if (params.voice) audio = voicePreset(audio, String(params.voice));
   for (const fx of Array.isArray(params.effects) ? params.effects.slice(0, 6) : []) {
     let { from, to } = fx;
     if (fx.phrase) {
@@ -207,7 +266,9 @@ export async function runJob(env, ctx, params) {
     else if (fx.type === 'reverb') audio = reverb(audio, { ...fx, from, to });
     else throw new Error(`אפקט לא מוכר: ${fx.type}`);
   }
+  if (params.compress) audio = compress(audio, { amount: Number(params.compress) || 0.5 });
   if (params.volume) audio = loudness(audio, { normalize: params.volume.normalize !== false, db: params.volume.db }); // the speech, before the music
+  if (params.fade) audio = fade(audio, params.fade);
   if (params.music?.source) {
     const music = await source(env, { ...ctx, allowSung: params.music.allow_singing === true }, params.music.source, { background: true });
     const made = /^generate:([\s\S]+)$/i.exec(String(params.music.source));
@@ -302,7 +363,8 @@ export const playCopy = (callId, index = 0) => `/aiq/${String(callId).replace(/[
 export const MAX_PLAY = 10;
 
 /** Long jobs (music made for the job): run after the reply, so the call is not kept waiting. */
-export const isLong = (params) => /^generate:/i.test(String(params?.source ?? '')) || /^generate:/i.test(String(params?.music?.source ?? ''));
+export const isLong = (params) => /^generate:|^say:/i.test(String(params?.source ?? '')) || /^generate:/i.test(String(params?.music?.source ?? ''))
+  || JSON.stringify(params ?? {}).match(/"(phrase|after_phrase|before_phrase)"|"say:/g)?.length > 1;
 
 /** The caller's last jobs (to tell whether a long one has finished). */
 export const recentJobs = (env, who, limit = 5) => all(env, `SELECT id, status, request, result, at FROM ai_jobs WHERE who = ? ORDER BY id DESC LIMIT ?`, who, limit);

@@ -2,13 +2,13 @@
 // functions, so the admin can say "block 0501234567", "give 0501234567 twenty questions a day",
 // "close the line", "how many questions today" … Each action runs here, the same as in the admin page.
 import { cleanConfig, geminiKey } from './data.js';
-import { readUrl, searchWeb, VOICES } from './gemini.js';
+import { describeAudio, readUrl, searchWeb, VOICES } from './gemini.js';
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
 import { addMaterial, getMaterial, keepAudio, listMaterials } from './files.js';
 import { cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
-import { encodeWav } from './wav.js';
+import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
 import { aiExtension, askToRing, isRegistered, ringIfAsked, sendTzintuk, tzintukCaller, systemLists, listTzintuk } from './tzintuk.js';
 import { clientSystemIds } from './files.js';
 import { base64, remove } from './yemot.js';
@@ -207,6 +207,11 @@ export const FILE_NOTE = [
   'list_tzintuk: צינתוק חינמי לרשימת צינתוקים במערכת של הלקוח, אם המערכת מאפשרת. תמיד קודם בלי list: אמור אילו רשימות יש וכמה רשומים בכל אחת, ושאל לאיזו רשימה לשלוח (גם אם יש רק אחת). כשהוא בוחר, אמור שוב את שם הרשימה וכמה רשומים יקבלו את הצינתוק, ושלח (confirmed=true) רק אחרי אישור מפורש. אפשר גם רק לבדוק כמה רשומים ברשימה, בלי לשלוח.',
   'list_folder: רשימת הקבצים בשלוחה, כדי לדעת מה יש בה. כדי להשמיע למתקשר קובץ קיים במערכת (הודעה, שיעור), הפעל play_file מסוג ext עם path כמו 3/000.',
   'start_recording: כשהמתקשר רוצה להקליט עכשיו (הודעה, שיעור, ברכה) כדי להעלות לשלוחה. אחרי התשובה שלך הוא ישמע צליל, יקליט ויסיים בסולמית. כתוב רק משפט קצר כמו "הקליטו אחרי הצליל, ובסיום הקישו סולמית". אחרי ההקלטה היא נשמרת כ-take:<מספר>, ואז שאל לאיזו שלוחה להעלות ואם לערוך. אפשר להשמיע לו אותה עם play_file מסוג take.',
+  'עריכה מקצועית ב-audio_job (אפשר כמה יחד): remove להוצאת קטע (לפי מילים phrase או from-to), replace להחלפת קטע במקור אחר, insert להוספה באמצע (after_phrase / before_phrase / at בשניות או end), clean לניקוי רעשים וזמזום, silence לקיצוץ שקט בהתחלה ובסוף ולקיצור הפסקות ארוכות (max_pause), compress לעוצמה אחידה ("סאונד של רדיו"), speed למהירות בלי שינוי גובה הקול, pitch לגובה הקול בחצאי טונים, voice לשינוי קול מוכן, fade לכניסה ויציאה הדרגתית, crossfade למעבר חלק בין קבצים מחוברים.',
+  `שינויי קול מוכנים (voice): ${Object.entries(VOICE_PRESETS).map(([k, v]) => `${k} ${v}`).join(', ')}.`,
+  'הקראה: מקור say:<טקסט> הופך טקסט לדיבור בקול של ה-AI (בחירת קול: tts_voice), וגם lib:<מספר> של חומר טקסט מוקרא. כך אפשר להכין הודעה מוקראת, או להוסיף משפט מוקרא לפני הקלטה. לפני הטקסט אפשר לכתוב סגנון, למשל "בשמחה ובקצב איטי:". הראה למשתמש את הנוסח לפני שמכינים.',
+  'describe_file: מה נאמר בקובץ (תמלול, סיכום, או שאלה עליו). השתמש בזה לפני עריכה לפי מילים, כדי לדעת מה בדיוק נאמר, או כשהמשתמש שואל מה יש בקובץ.',
+  'השלוחה חייבת להיות קיימת: אם audio_job אומר שהשלוחה לא קיימת, אל תנחש ואל תיצור לבד. שאל את המשתמש לאיזו שלוחה התכוון, ורק כשהוא אומר במפורש שרוצים שלוחה חדשה הפעל עם new_folder=true. מספר כמו "ארבע אחת" הוא 41.',
   'אם חסר פרט הכרחי (לאן להעלות, איזה קובץ), שאל במקום לנחש. אחרי הביצוע אמור בדיוק לאן הועלה כל קובץ.',
 ].join('\n');
 
@@ -248,11 +253,11 @@ const EFFECT_PARAMS = {
 export const FILE_DECLARATIONS = [
   {
     name: 'audio_job',
-    description: 'הכנת קובץ שמע לשלוחה במערכת (טיוטה): חיבור כמה קבצים, חיתוך, הגברת עוצמה, אפקטים, חלוקה לחלקים ומוזיקת רקע לפי הצורך.',
+    description: 'הכנת קובץ שמע לשלוחה במערכת (טיוטה): הקראת טקסט, חיבור, חיתוך, הוצאה / החלפה / הוספה באמצע, ניקוי רעשים, קיצוץ שקט, עוצמה, מהירות, שינוי קול, אפקטים, חלוקה לחלקים ומוזיקת רקע.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        source: { type: 'STRING', description: 'take:<מספר> | attachment:<מספר> | draft:<מספר> | ext:<שלוחה>/<קובץ> | music:<מספר>' },
+        source: { type: 'STRING', description: 'take:<מספר> | attachment:<מספר> | draft:<מספר> | ext:<שלוחה>/<קובץ> | music:<מספר> | lib:<מספר> | say:<טקסט להקראה>' },
         sources: { type: 'ARRAY', items: { type: 'STRING' }, description: 'קבצים נוספים לחבר אחרי source, לפי הסדר (למשל משפט בהתחלה: source=המשפט, sources=[ההודעה])' },
         gap: { type: 'NUMBER', description: 'בחיבור: שניות של שקט בין הקבצים (ברירת מחדל 0.3)' },
         volume: { type: 'OBJECT', description: 'עוצמת הדיבור (לא חובה)', properties: { normalize: { type: 'BOOLEAN', description: 'להגביר עד העוצמה המרבית בלי עיוות (ברירת מחדל כן)' }, db: { type: 'NUMBER', description: 'שינוי נוסף בדציבלים: +3 קצת חזק, +6 בערך פי שניים, מינוס להחלשה' } } },
@@ -263,6 +268,19 @@ export const FILE_DECLARATIONS = [
         end: { type: 'NUMBER', description: 'עד איזו שנייה (לא חובה)' },
         split_every: { type: 'NUMBER', description: 'לחלק לחלקים של כך וכך שניות (לא חובה)' },
         music: MUSIC_PARAMS,
+        remove: { type: 'ARRAY', description: 'קטעים להוציא מהקובץ', items: { type: 'OBJECT', properties: { phrase: { type: 'STRING', description: 'המילים (הקטע שבו הן נאמרות)' }, from: { type: 'NUMBER', description: 'או: משנייה' }, to: { type: 'NUMBER', description: 'עד שנייה' } } } },
+        replace: { type: 'ARRAY', description: 'קטעים להחליף במקור אחר', items: { type: 'OBJECT', properties: { phrase: { type: 'STRING', description: 'המילים (הקטע שבו הן נאמרות)' }, from: { type: 'NUMBER', description: 'או: משנייה' }, to: { type: 'NUMBER', description: 'עד שנייה' }, source: { type: 'STRING', description: 'מה לשים במקום (מקור, גם say:<טקסט>)' } }, required: ['source'] } },
+        insert: { type: 'ARRAY', description: 'הוספה באמצע הקובץ', items: { type: 'OBJECT', properties: { source: { type: 'STRING', description: 'מה להוסיף (מקור, גם say:<טקסט>)' }, after_phrase: { type: 'STRING', description: 'אחרי המילים' }, before_phrase: { type: 'STRING', description: 'לפני המילים' }, at: { type: 'STRING', description: 'או: שנייה, או end לסוף' }, gap: { type: 'NUMBER', description: 'שקט מסביב בשניות (ברירת מחדל 0.25)' } }, required: ['source'] } },
+        clean: { type: 'OBJECT', description: 'ניקוי (לא חובה)', properties: { noise: { type: 'NUMBER', description: 'הנמכת רעש הרקע בין המילים 0 עד 1 (ברירת מחדל 0.7)' }, hum: { type: 'BOOLEAN', description: 'הסרת זמזום חשמל (ברירת מחדל כן)' }, rumble: { type: 'BOOLEAN', description: 'הסרת רעש נמוך / רוח (ברירת מחדל כן)' } } },
+        silence: { type: 'OBJECT', description: 'קיצוץ שקט (לא חובה)', properties: { trim: { type: 'BOOLEAN', description: 'לחתוך שקט בהתחלה ובסוף (ברירת מחדל כן)' }, max_pause: { type: 'NUMBER', description: 'לקצר כל הפסקה ארוכה לכך וכך שניות, למשל 0.6' } } },
+        compress: { type: 'NUMBER', description: 'עוצמה אחידה, 0.1 עד 1 (0.5 רגיל, 0.8 חזק)' },
+        speed: { type: 'NUMBER', description: 'מהירות בלי שינוי גובה: 0.5 עד 2 (1.15 = מהר יותר ב-15%)' },
+        pitch: { type: 'NUMBER', description: 'גובה הקול בחצאי טונים, -12 עד 12 (מינוס = נמוך)' },
+        voice: { type: 'STRING', enum: Object.keys(VOICE_PRESETS), description: 'שינוי קול מוכן' },
+        fade: { type: 'OBJECT', description: 'כניסה ויציאה הדרגתית', properties: { in: { type: 'NUMBER', description: 'שניות בהתחלה' }, out: { type: 'NUMBER', description: 'שניות בסוף' } } },
+        crossfade: { type: 'NUMBER', description: 'בחיבור כמה קבצים: מעבר חלק של כך וכך שניות (במקום gap)' },
+        tts_voice: { type: 'STRING', enum: VOICES, description: 'הקול להקראת say: (לא חובה)' },
+        new_folder: { type: 'BOOLEAN', description: 'רק אם המשתמש אישר במפורש שרוצים שלוחה חדשה שעוד לא קיימת' },
         system: { type: 'STRING', description: 'שם המערכת, כשיש למשתמש יותר ממערכת אחת' },
       },
       required: ['source', 'folder'],
@@ -296,6 +314,7 @@ export const FILE_DECLARATIONS = [
     name: 'update_material', description: 'שינוי שם, הערה או טקסט של חומר, או מחיקה (delete=true, רק כשהלקוח ביקש).',
     parameters: { type: 'OBJECT', properties: { id: { type: 'INTEGER' }, name: { type: 'STRING' }, note: { type: 'STRING' }, text: { type: 'STRING' }, delete: { type: 'BOOLEAN' } }, required: ['id'] },
   },
+  { name: 'describe_file', description: 'מה נאמר בקובץ שמע: תמלול, סיכום, או תשובה לשאלה עליו.', parameters: { type: 'OBJECT', properties: { source: { type: 'STRING', description: 'המקור, כמו ב-audio_job (ext:3/000, take:5, lib:2 …)' }, request: { type: 'STRING', description: 'מה לבדוק (לא חובה; ריק = תמלול מלא)' }, system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' } }, required: ['source'] } },
   { name: 'list_folder', description: 'רשימת הקבצים בשלוחה של המערכת.', parameters: { type: 'OBJECT', properties: { folder: { type: 'STRING', description: 'השלוחה, למשל 3 או 1/2. ריק = השלוחה הראשית' }, system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' } } } },
 ];
 
@@ -320,7 +339,7 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
     rounds: 8,
     async run(name, args) {
       // the tools that work on one system need to know which (publish/discard: the draft knows its system)
-      const sys = ['list_folder', 'check_target', 'audio_job'].includes(name) ? pick(args.system) : null;
+      const sys = ['list_folder', 'check_target', 'audio_job', 'describe_file'].includes(name) ? pick(args.system) : null;
       const ctx = { ...base, system: sys };
       if (name === 'list_folder') {
         const info = await folderInfo(sys.token, cleanFolder(args.folder), fetchImpl);
@@ -387,6 +406,12 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
       if (name === 'job_status') {
         const t = (x) => new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }).format(new Date(x * 1000));
         return { jobs: (await recentJobs(env, who)).map((j) => ({ at: t(j.at), status: { ok: 'הסתיים', draft: 'טיוטה מוכנה (עוד לא הועלתה)', error: 'נכשל (לא נוצרה טיוטה)' }[j.status] || j.status, request: j.request.slice(0, 200), result: j.result.slice(0, 200) })) };
+      }
+      if (name === 'describe_file') {
+        const a = await audioOf(env, ctx, args.source);
+        if (lengthOf(a) > 600) throw new Error('הקובץ ארוך מעשר דקות: אפשר לבדוק רק חלק ממנו');
+        const text = await describeAudio({ key: await geminiKey(env), cfg: await getConfig(env), wavBase64: base64(encodeWav(a.samples, a.rate)), request: args.request || '', fetchImpl });
+        return { seconds: Math.round(lengthOf(a)), text };
       }
       if (name === 'audio_job') {
         // music made for the job takes about a minute: in a call it runs after the reply

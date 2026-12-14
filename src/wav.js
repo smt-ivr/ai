@@ -230,3 +230,210 @@ export function join(list, { gap = 0.3 } = {}) {
   parts.forEach((p, i) => { out.set(p.samples, o); o += p.samples.length + (i < parts.length - 1 ? silence : 0); });
   return { rate, samples: out };
 }
+
+// ------------------------------------------------------------------ editing
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const at = (a, s) => clamp(Math.round((Number(s) || 0) * a.rate), 0, a.samples.length);
+
+/** A splice: a[0..from] + b + a[to..] (seconds), with a short cross-fade at each seam so no click is heard. */
+export function splice(a, b, from, to = from) {
+  const s = at(a, from), e = Math.max(s, at(a, to));
+  const mid = b ? (b.rate === a.rate ? b : resample(b, a.rate)).samples : new Int16Array(0);
+  const out = new Int16Array(s + mid.length + (a.samples.length - e));
+  out.set(a.samples.subarray(0, s), 0); out.set(mid, s); out.set(a.samples.subarray(e), s + mid.length);
+  const f = Math.round(a.rate * 0.01);
+  for (const p of [s, s + mid.length]) for (let i = -f; i < f; i++) {
+    const j = p + i; if (j <= 0 || j >= out.length - 1) continue;
+    out[j] = out[j] * (Math.abs(i) / f) + ((out[j - 1] + out[j + 1]) / 2) * (1 - Math.abs(i) / f);
+  }
+  return { rate: a.rate, samples: out };
+}
+
+/** Fade in / out (seconds). */
+export function fade(a, { in: fin = 0, out: fout = 0 } = {}) {
+  const out = Int16Array.from(a.samples), n = out.length;
+  const fi = Math.min(n, Math.round(Math.max(0, Number(fin) || 0) * a.rate)), fo = Math.min(n, Math.round(Math.max(0, Number(fout) || 0) * a.rate));
+  for (let i = 0; i < fi; i++) out[i] *= i / fi;
+  for (let i = 0; i < fo; i++) out[n - 1 - i] *= i / fo;
+  return { rate: a.rate, samples: out };
+}
+
+/** The level that counts as silence: a little above the background noise. */
+function quietLevel(env) {
+  const sorted = Float32Array.from(env).sort();
+  const floor = sorted[Math.floor(sorted.length * 0.1)] || 0, peak = sorted[sorted.length - 1] || 1;
+  return Math.max(floor * 2.5, peak * 0.03);
+}
+
+/** Silence: cut at the start and end (trim), and pauses longer than maxPause seconds shortened to it. */
+export function trimSilence(a, { trim: edges = true, maxPause = null } = {}) {
+  const { env, w } = envelope(a, 20);
+  if (!env.length) return a;
+  const thr = quietLevel(env);
+  const loud = Array.from(env, (e) => e > thr);
+  let first = loud.indexOf(true), last = loud.lastIndexOf(true);
+  if (first < 0) throw new Error('בהקלטה יש רק שקט');
+  const margin = Math.round(0.15 * a.rate / w);
+  if (!edges) { first = 0; last = env.length - 1; } else { first = Math.max(0, first - margin); last = Math.min(env.length - 1, last + margin); }
+  const keep = Math.round(Math.max(0.1, Number(maxPause) || 0) / (w / a.rate));
+  const chunks = [];
+  let run = 0;
+  for (let i = first; i <= last; i++) {
+    run = loud[i] ? 0 : run + 1;
+    if (maxPause && !loud[i] && run > keep) continue; // inside a long pause: dropped
+    chunks.push(a.samples.subarray(i * w, Math.min(a.samples.length, (i + 1) * w)));
+  }
+  const out = new Int16Array(chunks.reduce((n, c) => n + c.length, 0));
+  let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; }
+  return { rate: a.rate, samples: out };
+}
+
+/** A biquad filter (RBJ): type lowpass / highpass / notch. */
+function biquad(x, rate, type, hz, q = 0.707) {
+  const f = clamp(Number(hz) || 100, 10, rate * 0.45), w0 = (2 * Math.PI * f) / rate, cs = Math.cos(w0), al = Math.sin(w0) / (2 * q);
+  let b0, b1, b2;
+  if (type === 'lowpass') { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; } else if (type === 'highpass') { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; } else { b0 = 1; b1 = -2 * cs; b2 = 1; }
+  const a0 = 1 + al, a1 = -2 * cs, a2 = 1 - al;
+  const y = new Float32Array(x.length);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = (b0 * x[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0;
+    x2 = x1; x1 = x[i]; y2 = y1; y1 = v; y[i] = v;
+  }
+  return y;
+}
+const floats = (a) => Float32Array.from(a.samples);
+
+/** Filters: highpass / lowpass at hz, or band (lo..hi: a telephone or radio sound). */
+export function filter(a, { type, hz, lo, hi }) {
+  let y = floats(a);
+  if (type === 'band') { y = biquad(y, a.rate, 'highpass', lo); y = biquad(y, a.rate, 'lowpass', hi); } else y = biquad(y, a.rate, type, hz);
+  return { rate: a.rate, samples: clip(y) };
+}
+
+/**
+ * Cleaning: rumble (below 80 Hz) removed, mains hum (50 Hz and its harmonics) removed, and the background
+ * noise between words made quieter (a gentle noise gate). noise 0..1 = how much quieter.
+ */
+export function clean(a, { noise = 0.7, hum = true, rumble = true } = {}) {
+  let y = floats(a);
+  if (rumble) y = biquad(y, a.rate, 'highpass', 80);
+  if (hum) for (const f of [50, 100, 150]) if (f < a.rate * 0.45) y = biquad(y, a.rate, 'notch', f, 8);
+  let out = { rate: a.rate, samples: clip(y) };
+  const amount = clamp(noise === true ? 0.7 : Number(noise) || 0, 0, 1);
+  if (amount > 0) {
+    const { env, w } = envelope(out, 20);
+    const thr = quietLevel(env);
+    const g = new Float32Array(out.samples.length);
+    let cur = 1;
+    for (let i = 0; i < g.length; i++) {
+      const target = env[Math.floor(i / w)] > thr ? 1 : 1 - amount;
+      cur += (target - cur) * (target > cur ? 0.01 : 0.0008) * (8000 / a.rate);
+      g[i] = cur;
+    }
+    out = { rate: a.rate, samples: clip(Float32Array.from(out.samples, (v, i) => v * g[i])) };
+  }
+  return out;
+}
+
+/** A compressor: quiet and loud parts brought closer ("radio sound"); amount 0..1. Then normalized. */
+export function compress(a, { amount = 0.5 } = {}) {
+  const k = clamp(Number(amount) || 0.5, 0, 1);
+  const ratio = 1 + k * 5, thr = 32768 * 10 ** ((-12 - k * 18) / 20);
+  const att = 1 - Math.exp(-1 / (0.005 * a.rate)), rel = 1 - Math.exp(-1 / (0.15 * a.rate));
+  const y = new Float32Array(a.samples.length);
+  let e = 0;
+  for (let i = 0; i < y.length; i++) {
+    const v = Math.abs(a.samples[i]);
+    e += (v - e) * (v > e ? att : rel);
+    const g = e > thr ? (thr * (e / thr) ** (1 / ratio)) / e : 1;
+    y[i] = a.samples[i] * g;
+  }
+  return loudness({ rate: a.rate, samples: clip(y) }, { normalize: true });
+}
+
+/**
+ * Faster or slower without changing the pitch (WSOLA: overlapping pieces, each placed where it fits best).
+ * speed 0.5..2 (1.2 = 20% faster).
+ */
+export function timeStretch(a, speed) {
+  const sp = clamp(Number(speed) || 1, 0.25, 4);
+  if (Math.abs(sp - 1) < 0.01) return a;
+  const x = a.samples, N = Math.round(a.rate * 0.03) & ~1, H = N / 2, tol = Math.round(a.rate * 0.008);
+  const win = Float32Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+  const outLen = Math.floor(x.length / sp);
+  const y = new Float32Array(outLen + N), wsum = new Float32Array(outLen + N);
+  let prev = 0;
+  for (let o = 0; o < outLen; o += H) {
+    const ideal = Math.round(o * sp);
+    let best = ideal;
+    if (o > 0) {
+      // the piece that continues the previous one most naturally
+      const nat = prev + H;
+      let bestC = -Infinity;
+      for (let d = -tol; d <= tol; d += 2) {
+        const p = ideal + d; if (p < 0 || p + N > x.length) continue;
+        let c = 0; for (let i = 0; i < H; i += 2) c += x[p + i] * (x[nat + i] || 0);
+        if (c > bestC) { bestC = c; best = p; }
+      }
+    }
+    if (best + N > x.length) best = Math.max(0, x.length - N);
+    for (let i = 0; i < N && o + i < y.length; i++) { y[o + i] += (x[best + i] || 0) * win[i]; wsum[o + i] += win[i]; }
+    prev = best;
+  }
+  for (let i = 0; i < outLen; i++) y[i] = wsum[i] > 0.1 ? y[i] / wsum[i] : y[i];
+  return { rate: a.rate, samples: clip(y.subarray(0, outLen)) };
+}
+
+/** Higher or lower voice (semitones, -12..12) at the same length and speed. */
+export function pitchShift(a, semitones) {
+  const st = clamp(Number(semitones) || 0, -12, 12);
+  if (!st) return a;
+  const f = 2 ** (st / 12);
+  const longer = timeStretch(a, 1 / f);
+  const out = resample({ rate: a.rate * f, samples: longer.samples }, a.rate);
+  return { rate: a.rate, samples: out.samples };
+}
+
+/** A robot voice: ring modulation with a low tone, and a little metal (short echo). */
+function robot(a) {
+  const y = Float32Array.from(a.samples, (v, i) => v * Math.sin((2 * Math.PI * 55 * i) / a.rate) * 1.6);
+  return echo({ rate: a.rate, samples: clip(y) }, { delay: 0.05, decay: 0.4, repeats: 2 });
+}
+
+export const VOICE_PRESETS = {
+  deep: 'עמוק ונמוך', giant: 'נמוך מאוד (ענק)', high: 'גבוה', child: 'כמו ילד', chipmunk: 'מצחיק וגבוה מאוד',
+  robot: 'רובוט', telephone: 'כמו בטלפון', radio: 'כמו ברדיו', megaphone: 'רמקול / מגפון', hall: 'באולם גדול',
+};
+/** A ready voice change by name. */
+export function voicePreset(a, name) {
+  switch (name) {
+    case 'deep': return pitchShift(a, -4);
+    case 'giant': return filter(pitchShift(a, -8), { type: 'lowpass', hz: 2500 });
+    case 'high': return pitchShift(a, 4);
+    case 'child': return filter(pitchShift(a, 6), { type: 'highpass', hz: 200 });
+    case 'chipmunk': return pitchShift(a, 10);
+    case 'robot': return loudness(robot(a));
+    case 'telephone': return compress(filter(a, { type: 'band', lo: 400, hi: 3000 }), { amount: 0.6 });
+    case 'radio': return compress(filter(a, { type: 'band', lo: 150, hi: 5000 }), { amount: 0.7 });
+    case 'megaphone': return compress(filter(a, { type: 'band', lo: 700, hi: 2800 }), { amount: 0.9 });
+    case 'hall': return reverb(a, { size: 0.9, mix: 0.45 });
+    default: throw new Error(`שינוי קול לא מוכר: ${name}. אפשר: ${Object.keys(VOICE_PRESETS).join(', ')}`);
+  }
+}
+
+/** Joined with a cross-fade of `seconds` between each two (instead of a gap). */
+export function crossJoin(list, seconds) {
+  const rate = list[0].rate;
+  let out = list[0].rate === rate ? list[0] : resample(list[0], rate);
+  for (const next of list.slice(1)) {
+    const b = next.rate === rate ? next : resample(next, rate);
+    const n = Math.min(Math.round(Number(seconds) * rate), out.samples.length, b.samples.length);
+    const y = new Int16Array(out.samples.length + b.samples.length - n);
+    y.set(out.samples.subarray(0, out.samples.length - n));
+    for (let i = 0; i < n; i++) { const t = i / n, v = out.samples[out.samples.length - n + i] * (1 - t) + b.samples[i] * t; y[out.samples.length - n + i] = v; }
+    y.set(b.samples.subarray(n), out.samples.length);
+    out = { rate, samples: y };
+  }
+  return out;
+}
