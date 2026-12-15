@@ -1777,3 +1777,46 @@ test('the tool runner: the admin runs a client tool by hand; a wrong take number
   assert.match(bad.error, /take:1/);
   assert.equal((await call('POST', 'tools/run', { phone: '0507771111', name: 'no_such', args: {} })).status, 400);
 });
+
+test('scheduled tzintukim: once at a time or every week, as a task in the system; listed and cancelled', async () => {
+  const { tzintukTime, israelNow } = await import('../src/tzintuk.js');
+  const now = { year: 2026, month: 12, day: 15, hour: 10, minute: 0 };
+  assert.deepEqual(tzintukTime('2026-12-16 20:30', null, now).fields, { year: '2026', month: '12', day: '16', hour: '20', minute: '30', ifAnyDay: '1' });
+  assert.throws(() => tzintukTime('2026-12-15 09:00', null, now), /כבר עבר/);
+  assert.throws(() => tzintukTime('2026-02-30 09:00', null, now), /לא קיים/);
+  assert.throws(() => tzintukTime('מחר', null, now), /לא תקין/);
+  const weekly = tzintukTime('8:05', [0, 3], now);
+  assert.equal(weekly.fields.days, '{"0":1,"1":0,"2":0,"3":1,"4":0,"5":0,"6":0}');
+  assert.match(weekly.text, /ראשון, רביעי/);
+  assert.ok(israelNow().year >= 2026);
+  const { env } = await setup();
+  const made = [], deleted = [];
+  const tasks = [{ id: 7, type: 'RunTzintuk', description: 'צינתוק', nextRun: '2027-01-01 20:30', active: 1 }, { id: 8, type: 'SendSMS' }];
+  const f = async (url) => {
+    const u = new URL(url); const action = u.pathname.split('/').pop();
+    if (action === 'TzintukimListManagement') return new Response(JSON.stringify({ responseStatus: 'OK', lists: [{ listName: 'שיעורים', subscribers: 40 }] }));
+    if (action === 'CreateTask') { made.push(Object.fromEntries(u.searchParams)); return new Response('{"responseStatus":"OK","jobId":7}'); }
+    if (action === 'GetTasks') return new Response(JSON.stringify({ responseStatus: 'OK', tasks }));
+    if (action === 'DeleteTask') { deleted.push(u.searchParams.get('TaskId')); return new Response('{"responseStatus":"OK","status":1}'); }
+    if (action === 'RunTzintuk') throw new Error('must not ring now');
+    return new Response('{"responseStatus":"OK"}');
+  };
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, rules, created_at, updated_at) VALUES ('ס1', 'sys:pw', '', '', '{"tzintuk":true}', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, system_ids, created_at, updated_at) VALUES ('0501230000', 'לקוח', '1', 1, 1)`).run();
+  const { systemsFor } = await import('../src/files.js');
+  const fns = callFunctions(env, { cfg: { webSearch: false }, phone: '0501230000', callId: 'c1', systems: await systemsFor(env, { phone: '0501230000' }), fetchImpl: f });
+  const when = `${israelNow().year + 1}-01-01 20:30`;
+  const ask = await fns.run('list_tzintuk', { list: 'שיעורים', when });
+  assert.equal(ask.needs_confirmation, true);
+  assert.match(ask.when, /20:30/);
+  assert.equal(made.length, 0);
+  await assert.rejects(fns.run('list_tzintuk', { list: 'שיעורים', when: '2020-01-01 10:00', confirmed: true }), /כבר עבר/);
+  const r = await fns.run('list_tzintuk', { list: 'שיעורים', when, confirmed: true });
+  assert.equal(r.scheduled, true);
+  assert.deepEqual([made[0].taskType, made[0].typeList, made[0].toList, made[0].checkIsKodesh, made[0].hour, made[0].minute], ['RunTzintuk', 'tzl', 'שיעורים', '1', '20', '30']);
+  assert.deepEqual((await fns.run('list_tzintuk', { action: 'scheduled' })).scheduled.map((t) => t.task), [7]);
+  assert.equal((await fns.run('list_tzintuk', { action: 'cancel', task_id: 7 })).needs_confirmation, true);
+  await assert.rejects(fns.run('list_tzintuk', { action: 'cancel', task_id: 8, confirmed: true }), /אין צינתוק מתוזמן/);
+  assert.equal((await fns.run('list_tzintuk', { action: 'cancel', task_id: 7, confirmed: true })).cancelled, 7);
+  assert.deepEqual(deleted, ['7']);
+});

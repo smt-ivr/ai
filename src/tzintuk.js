@@ -56,6 +56,66 @@ export async function listTzintuk(token, list, fetchImpl = fetch) {
   return d;
 }
 
+// ------------------------------------------------------------------ tzintukim at a set time (Yemot's own task scheduler)
+const DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+/** Now in Israel: { year, month, day, hour, minute }. */
+export function israelNow(date = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date).map((x) => [x.type, x.value]));
+  return { year: +p.year, month: +p.month, day: +p.day, hour: +p.hour, minute: +p.minute };
+}
+const stamp = (t) => t.year * 1e8 + t.month * 1e6 + t.day * 1e4 + t.hour * 100 + t.minute;
+
+/**
+ * When to ring: once ("2026-12-16 20:30") or every week on days (0 = Sunday … 6 = Saturday) at "20:30".
+ * Returns the task's time fields and a sentence in Hebrew.
+ */
+export function tzintukTime(when, days = null, now = israelNow()) {
+  const w = String(when ?? '').trim();
+  if (Array.isArray(days) && days.length) {
+    const t = /^(\d{1,2}):(\d{2})$/.exec(w.split(/\s+/).pop());
+    if (!t || +t[1] > 23 || +t[2] > 59) throw new Error('שעה לא תקינה: צריך בצורה 20:30');
+    const set = [...new Set(days.map(Number))].filter((d) => d >= 0 && d <= 6).sort();
+    if (!set.length) throw new Error('ימים לא תקינים: 0 = ראשון עד 6 = שבת');
+    const json = JSON.stringify(Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [String(d), set.includes(d) ? 1 : 0])));
+    return { fields: { hour: String(+t[1]), minute: String(+t[2]), ifAnyDay: '0', days: json }, text: `כל שבוע בימי ${set.map((d) => DAY_NAMES[d]).join(', ')} בשעה ${t[1].padStart(2, '0')}:${t[2]}` };
+  }
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})$/.exec(w);
+  if (!m) throw new Error('זמן לא תקין: צריך תאריך ושעה בצורה 2026-12-16 20:30 (שעון ישראל)');
+  const t = { year: +m[1], month: +m[2], day: +m[3], hour: +m[4], minute: +m[5] };
+  const check = new Date(Date.UTC(t.year, t.month - 1, t.day, t.hour, t.minute));
+  if (check.getUTCMonth() !== t.month - 1 || check.getUTCDate() !== t.day || t.hour > 23 || t.minute > 59) throw new Error(`התאריך ${w} לא קיים`);
+  if (stamp(t) <= stamp(now)) throw new Error(`הזמן ${w} כבר עבר (עכשיו ${String(now.hour).padStart(2, '0')}:${String(now.minute).padStart(2, '0')} בשעון ישראל)`);
+  if (stamp(t) > stamp({ ...now, year: now.year + 1 })) throw new Error('אפשר לתזמן עד שנה קדימה');
+  return { fields: { year: String(t.year), month: String(t.month), day: String(t.day), hour: String(t.hour), minute: String(t.minute), ifAnyDay: '1' }, text: `ב-${t.day}.${t.month}.${t.year} בשעה ${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}` };
+}
+
+/** A tzintuk to a list at a set time: a task in the system itself (Yemot rings, even if this server is down). */
+export async function scheduleTzintuk(token, { list, when, days = null, skipHoly = true, callerId = '' }, fetchImpl = fetch) {
+  const time = tzintukTime(when, days);
+  const d = await api('CreateTask', {
+    token, taskType: 'RunTzintuk', active: '1', typeList: 'tzl', toList: list, checkIsKodesh: skipHoly ? '1' : '0',
+    description: `צינתוק לרשימה ${list} (העוזר הטלפוני)`, ...time.fields, ...(callerId ? { callerId } : {}),
+  }, fetchImpl);
+  if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || 'התזמון לא נוצר'}${/10|limit|max/i.test(d.message || '') ? ' (במערכת אפשר עד 10 משימות פעילות)' : ''}`);
+  return { task: d.jobId ?? d.id ?? null, when: time.text };
+}
+
+/** The system's scheduled tzintukim. */
+export async function tzintukTasks(token, fetchImpl = fetch) {
+  const d = await api('GetTasks', { token, limit: '100' }, fetchImpl);
+  if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || 'לא הצלחתי לקרוא את המשימות'}`);
+  return (d.tasks || []).filter((t) => /tzintuk/i.test(String(t.type || ''))).map((t) => ({ task: t.id, description: t.description || '', next: t.nextRun || '', active: String(t.active) === '1' }));
+}
+
+/** Cancels a scheduled tzintuk (only a tzintuk task of this system). */
+export async function cancelTzintukTask(token, id, fetchImpl = fetch) {
+  const mine = await tzintukTasks(token, fetchImpl);
+  if (!mine.some((t) => String(t.task) === String(id))) throw new Error(`אין צינתוק מתוזמן מספר ${id}. יש: ${mine.map((t) => t.task).join(', ') || 'אין'}`);
+  const d = await api('DeleteTask', { token, TaskId: String(id) }, fetchImpl);
+  if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || 'לא בוטל'}`);
+  return { cancelled: Number(id) };
+}
+
 /** When the phone joined (or left) its list, from the list's log: { joined, left } as 'date time' text. */
 export async function listDates(token, phone, fetchImpl = fetch) {
   const d = await api('TzintukimListManagement', { token, action: 'getLogList', TzintukimList: phone }, fetchImpl);

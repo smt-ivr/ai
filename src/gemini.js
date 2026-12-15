@@ -15,7 +15,8 @@ export function nowText(ms = Date.now()) {
   try { hebrew = new Intl.DateTimeFormat('he-IL-u-ca-hebrew', { timeZone: tz, day: 'numeric', month: 'long', year: 'numeric' }).format(d); } catch { /* no Hebrew calendar */ }
   const h = Number(time.slice(0, 2));
   const part = h < 5 ? 'לילה' : h < 12 ? 'בוקר' : h < 14 ? 'צהריים' : h < 18 ? 'אחר הצהריים' : h < 22 ? 'ערב' : 'לילה';
-  return `עכשיו ${date}, השעה ${time} בשעון ישראל (${part})${hebrew ? `. התאריך העברי: ${hebrew} (התאריך העברי מתחלף בשקיעה, וזה התאריך לפי השעון)` : ''}. השתמש בזה כשנשאלים על השעה, היום או התאריך, ולברכה המתאימה לשעה.`;
+  const iso = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  return `עכשיו ${date} (${iso}), השעה ${time} בשעון ישראל (${part})${hebrew ? `. התאריך העברי: ${hebrew} (התאריך העברי מתחלף בשקיעה, וזה התאריך לפי השעון)` : ''}. השתמש בזה כשנשאלים על השעה, היום או התאריך, ולברכה המתאימה לשעה.`;
 }
 
 export function systemText(instructions, cfg, ms = Date.now()) {
