@@ -1408,7 +1408,7 @@ const SVIA = { email: 'מייל', phone: 'טלפון', admin: 'ממשק' };
 // each kind of action: its name, icon and color
 const ACT = {
   upload: ['הועלה', 'send', 'ok'], draft: ['נוצרה טיוטה', 'chat', 'gold'], discard: ['טיוטה בוטלה', 'x', ''], error: ['נכשל', 'alert', 'danger'],
-  list: ['צפייה בשלוחה', 'search', ''], tzintuk: ['צינתוק לרשימה', 'bell', 'gold'], tzfail: ['צינתוק נכשל', 'alert', 'danger'], check: ['בדיקה לפני העלאה', 'shield', ''], play: ['השמעה מהמערכת', 'phone', ''],
+  list: ['צפייה בשלוחה', 'search', ''], tzintuk: ['צינתוק לרשימה', 'bell', 'gold'], tzfail: ['צינתוק נכשל', 'alert', 'danger'], access: ['שינוי ברשימת תפוצה', 'shield', 'gold'], form: ['הקמת טופס', 'list', ''], keys: ['מקשים בקובץ', 'list', ''], check: ['בדיקה לפני העלאה', 'shield', ''], play: ['השמעה מהמערכת', 'phone', ''],
 };
 const ACT_KINDS = [['', 'הכל'], ['upload', 'העלאות'], ['draft', 'טיוטות'], ['error', 'כשלונות'], ['look', 'צפיות והשמעות'], ['tzintuk', 'צינתוקים']];
 
@@ -1558,6 +1558,7 @@ function openSystem(x) {
     '<label class="f">שלוחת הבסיס של הקו<input name="root" dir="ltr" placeholder="למשל 6" value="' + esc(r.root || '') + '"></label>' +
     '<label class="f">זיהוי יוצא לצינתוקים<input name="callerId" dir="ltr" inputmode="tel" placeholder="למשל 0775256592" value="' + esc(r.callerId || '') + '"></label>' +
     '<label class="f">רשימות הצינתוקים של הקו (ריק = כל הרשימות)<input name="lists" dir="ltr" placeholder="6" value="' + esc((r.lists || []).join(', ')) + '"></label>' +
+    '<label class="f">רשימות תפוצה שהלקוחות יכולים להוסיף ולהסיר בהן מספרים (מספר הרשימה במערכת; ריק = אף אחת)<input name="templates" dir="ltr" placeholder="11" value="' + esc((r.templates || []).join(', ')) + '"></label>' +
     '</div><p class="hint">לקו שיש לו מספר משלו אבל הוא בעצם שלוחה בתוך מערכת אחרת: מחברים אותו כמערכת נפרדת עם אותו טוקן, וכותבים כאן את השלוחה שלו. כל השלוחות של הקו נכתבות ביחס אליו (שלוחה 1 של הקו היא 6/1 במערכת), והעוזר לא יוצא ממנה. הזיהוי היוצא נשלח עם כל צינתוק של המערכת הזו (גם בלי שלוחת בסיס).</p>' +
     '<div class="section-t">' + ic('info') + ' הנחיות ומבנה המערכת</div>' +
     '<label class="f">מה ה-AI צריך לדעת על המערכת הזו, ומה עושים בה בכל סוג עבודה<textarea name="guide" rows="6" maxlength="4000" placeholder="למשל:\nשלוחה 1/1 היא הודעות לגברים, 1/2 הודעות לנשים.\nהודעה לכולם: להעלות גם ל-1/1 וגם ל-1/2, ואז צינתוק לרשימה 1 ולרשימה 3.\nשיעור יומי: רק לשלוחה 4, וצינתוק לרשימה 4.">' + esc(r.guide || '') + '</textarea></label>' +
@@ -1571,7 +1572,7 @@ function openSystem(x) {
     const btn = $('#ssave'); btn.disabled = true;
     try {
       await api(x ? 'systems/' + x.id : 'systems', { method: x ? 'PUT' : 'POST', body: { name: f.get('name'), token: f.get('token'),
-        rules: { allow: lines(f.get('allow')), deny: lines(f.get('deny')), overwrite: f.get('overwrite'), systemMessages: f.has('systemMessages'), tzintuk: f.has('tzintuk'), forms: f.has('forms'), guide: f.get('guide'), root: f.get('root'), callerId: f.get('callerId'), lists: lines(f.get('lists')) } } });
+        rules: { allow: lines(f.get('allow')), deny: lines(f.get('deny')), overwrite: f.get('overwrite'), systemMessages: f.has('systemMessages'), tzintuk: f.has('tzintuk'), forms: f.has('forms'), guide: f.get('guide'), root: f.get('root'), callerId: f.get('callerId'), lists: lines(f.get('lists')), templates: lines(f.get('templates')) } } });
       d.close(); toast('נשמר'); viewSystems().catch(fail);
     } catch (e) { $('#serr').textContent = e.message; btn.disabled = false; }
   };

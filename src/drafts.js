@@ -23,6 +23,7 @@ export function cleanRules(r = {}) {
     // a line that is an extension inside another system (same token): every path is under it
     root: /^[\w\-/]{0,100}$/.test(String(r.root ?? '').trim().replace(/^\/+|\/+$/g, '')) && !String(r.root ?? '').includes('..') ? String(r.root ?? '').trim().replace(/^\/+|\/+$/g, '') : '',
     lists: list(r.lists), // the tzintuk lists of this line (empty = all of the system's)
+    templates: list(r.templates), // distribution lists (by number) the clients may add / remove phones in (empty = none)
     callerId: String(r.callerId ?? '').replace(/[^\d]/g, '').slice(0, 15), // the caller id of its tzintukim
   };
 }

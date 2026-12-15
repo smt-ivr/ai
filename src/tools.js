@@ -6,10 +6,11 @@ import { describeAudio, readUrl, searchWeb, VOICES } from './gemini.js';
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
 import { addMaterial, getMaterial, keepAudio, listMaterials } from './files.js';
-import { argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
+import { underRoot, argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
 import { tzintukTime, readExtIni, writeExtIni } from './tzintuk.js';
+import { addToTemplate, lastDays, listeningCsv, listeningReport, listeningRows, removeFromTemplate, templateEntries, templates, tzintukPhones } from './stats.js';
 import { addForm, cleanQuestions, entriesCsv, formEntries, formLink, formState, israelText, israelTime, KINDS, listForms, makeFormExtension } from './forms.js';
 import { aiExtension, askToRing, isRegistered, ringIfAsked, sendTzintuk, tzintukCaller, systemLists, listTzintuk, scheduleTzintuk, tzintukTasks, cancelTzintukTask } from './tzintuk.js';
 import { clientSystemIds } from './files.js';
@@ -217,7 +218,7 @@ export const FILE_NOTE = [
   'שיחה של כמה אנשים מהקלטה אחת: כשאדם הקליט לבד כמה תפקידים, הפעל describe_file, חלק את המשפטים לתפקידים לפי התוכן (שאלה ותשובה, מה שהמשתמש אמר), אמור למשתמש את החלוקה וקבל אישור, ואז audio_job עם parts: לכל משפט from-to והקול של התפקיד שלו (למשל deep לאחד, high לשני, child לשלישי). אפשר גם להקליט כל תפקיד בנפרד ולחבר עם sources.',
   'השלוחה חייבת להיות קיימת: אם audio_job אומר שהשלוחה לא קיימת, אל תנחש ואל תיצור לבד. שאל את המשתמש לאיזו שלוחה התכוון, ורק כשהוא אומר במפורש שרוצים שלוחה חדשה הפעל עם new_folder=true. מספר כמו "ארבע אחת" הוא 41.',
   'מספרי הקלטות, טיוטות וחומרים: השתמש רק במספר שמופיע ברשימות שקיבלת, לעולם אל תנחש מספר. להקלטה האחרונה של המתקשר אפשר take:last.',
-  'טפסים והרשמות (create_form, file_key_action, list_forms, form_entries): כשמבקשים "שיהיה אפשר להקיש 1 להרשמה" וכדומה, זה שני צעדים: (1) create_form בשלוחה חדשה ופנויה (שאל איזו, אל תמציא; למשל 1/1 בתוך שלוחת ההודעות), עם השאלות שהמשתמש רוצה (שם בהקלטה, כמה מקומות בהקשה …). (2) file_key_action בקובץ ההודעה: המקש מעביר לשלוחת הטופס. לכל צעד הצג את התוכנית וקבל אישור. את הקובץ עצמו (עם המשפט "להרשמה הקישו 1") מכינים כרגיל ב-audio_job. מי נרשם: form_entries, ובמייל form_entries עם email=true. סגירה, פתיחה, פתיחה וסגירה בשעה, מקסימום נרשמים: update_form (או opens / closes כבר בהקמה). זמנים כמו "מחר בשמונה" המר לתאריך מלא לפי התאריך של היום.',
+  'טפסים והרשמות (create_form, file_key_action, list_forms, form_entries): כשמבקשים "שיהיה אפשר להקיש 1 להרשמה" וכדומה, זה שני צעדים: (1) create_form בשלוחה חדשה ופנויה (שאל איזו, אל תמציא; למשל 1/1 בתוך שלוחת ההודעות), עם השאלות שהמשתמש רוצה (שם בהקלטה, כמה מקומות בהקשה …). (2) file_key_action בקובץ ההודעה: המקש מעביר לשלוחת הטופס. לכל צעד הצג את התוכנית וקבל אישור. את הקובץ עצמו (עם המשפט "להרשמה הקישו 1") מכינים כרגיל ב-audio_job. נתוני האזנה (כמה שמעו, מי שמע, כמה ממנויי הצינתוק שמעו): listening_report. מורשי כניסה / ניהול ורשימות תפוצה: access_list. מי נרשם: form_entries, ובמייל form_entries עם email=true. סגירה, פתיחה, פתיחה וסגירה בשעה, מקסימום נרשמים: update_form (או opens / closes כבר בהקמה). זמנים כמו "מחר בשמונה" המר לתאריך מלא לפי התאריך של היום.',
   'אם חסר פרט הכרחי (לאן להעלות, איזה קובץ), שאל במקום לנחש. אחרי הביצוע אמור בדיוק לאן הועלה כל קובץ.',
 ].join('\n');
 
@@ -304,6 +305,18 @@ export const FILE_DECLARATIONS = [
     parameters: { type: 'OBJECT', properties: { folder: { type: 'STRING', description: 'השלוחה, / לראשית' }, name: { type: 'STRING', description: 'שם הקובץ, למשל 005 או M0000' }, system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' } }, required: ['folder', 'name'] },
   },
   { name: 'job_status', description: 'מצב העבודות האחרונות של המתקשר (האם עבודה ארוכה הסתיימה ומה הועלה).', parameters: { type: 'OBJECT', properties: {} } },
+  {
+    name: 'listening_report', description: 'נתוני האזנה במערכת: כמה השמעות, כמה מאזינים שונים, דקות האזנה, מי שמע עד הסוף, לכל קובץ. אפשר לשלוחה או לקובץ, ליום או לכמה ימים, וגם כמה ממנויי רשימת צינתוק שמעו (ומי לא). אפשר לשלוח את הפירוט המלא למייל.',
+    parameters: { type: 'OBJECT', properties: {
+      system: { type: 'STRING' }, folder: { type: 'STRING', description: 'שלוחה, למשל 1/1 (ריק = כל המערכת / כל הקו)' }, below: { type: 'BOOLEAN', description: 'גם השלוחות שבתוכה' }, file: { type: 'STRING', description: 'קובץ אחד, למשל 012' },
+      date: { type: 'STRING', description: 'היום האחרון בדוח, 2026-12-14 (ריק = היום). "אתמול" המר לתאריך' }, days: { type: 'INTEGER', description: 'כמה ימים אחורה כולל היום האחרון (1 עד 31, ברירת מחדל 1)' },
+      tzintuk_list: { type: 'STRING', description: 'רשימת צינתוק: כמה מהמנויים שלה שמעו' }, show_phones: { type: 'BOOLEAN', description: 'גם מי מהמנויים לא שמע (מספרים)' }, email: { type: 'BOOLEAN', description: 'לשלוח את הפירוט המלא למייל של הלקוח' }, to: { type: 'STRING', description: 'למנהל בלבד: כתובת אחרת' },
+    } },
+  },
+  {
+    name: 'access_list', description: 'רשימות תפוצה של המערכת (קמפיינים), למשל מורשי כניסה לקו או מורשי ניהול: הצגה, ומה יש ברשימה, והוספה או הסרה של מספר. הוספה והסרה רק אחרי אישור.',
+    parameters: { type: 'OBJECT', properties: { system: { type: 'STRING' }, action: { type: 'STRING', description: 'lists / show / add / remove' }, list: { type: 'STRING', description: 'מספר הרשימה (או שמה)' }, phone: { type: 'STRING' }, name: { type: 'STRING', description: 'שם לצד המספר (לא חובה)' }, confirmed: { type: 'BOOLEAN' } } },
+  },
   {
     name: 'list_tzintuk', description: 'צינתוק חינמי לרשימת צינתוקים במערכת של הלקוח (למשל להודיע למנויים שעלה שיעור), עכשיו או בזמן מתוזמן מראש (פעם אחת או קבוע כל שבוע), וגם הצגה וביטול של צינתוקים מתוזמנים. בלי list: מחזיר את הרשימות וכמה רשומים בכל אחת (גם כדי לענות כמה רשומים). השליחה רק אחרי שהלקוח אישר במפורש את הרשימה ואת כמות הרשומים (confirmed=true).',
     parameters: { type: 'OBJECT', properties: {
@@ -395,6 +408,61 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         const made = await all(env, `SELECT id, params, done_at FROM ai_drafts WHERE system_id = ? AND status = 'published' AND published_path = ? ORDER BY id DESC LIMIT 3`, sys.id, `/${fullPath(folder, file)}`);
         return { system: sys.name, target: `/${fullPath(folder, file)}`, allowed: !blocked, blocked_reason: blocked || undefined, overwrite_rule: rulesOfSystem(sys).overwrite, ...(await existing(sys.token, folder, file, fetchImpl)),
           ...(made.length ? { made_by_us: made.map((d) => ({ draft: d.id, uploaded: d.done_at, how: (() => { try { return JSON.parse(d.params); } catch { return d.params; } })() })), made_note: 'הקובץ הזה הוכן כאן: how הם המקורות (source, sources, music.source). לשינוי (מוזיקה חזקה יותר, פתיח ארוך יותר …) ערוך מהמקורות האלה, לא מהקובץ הממוזג' } : {}) };
+      }
+      if (name === 'listening_report') {
+        const sys = pick(args.system);
+        const own = rulesOfSystem(sys);
+        const dates = lastDays(args.days, args.date || null);
+        const { rows, any } = await listeningRows(sys.token, dates, fetchImpl);
+        if (!any) return { system: sys.name, dates: `${dates.at(-1)} עד ${dates[0]}`, plays: 0, note: 'אין נתוני האזנה בימים האלה. אם אף פעם לא היו: צריך להפעיל במערכת שמירת דוחות האזנה (log_playback_play_stop=yes), דרך המנהל' };
+        const folder = args.folder != null && String(args.folder).trim() !== '' ? underRoot(sys, args.folder) : (own.root || null);
+        const subs = args.tzintuk_list ? await tzintukPhones(sys.token, args.tzintuk_list, fetchImpl) : null;
+        const rep = listeningReport(rows, { folder, below: args.folder == null || String(args.folder).trim() === '' || args.below === true, root: own.root, file: args.file || null, subscribers: subs });
+        const pickRows = rows.filter((r) => (!own.root || r.folder === own.root || r.folder.startsWith(`${own.root}/`)) && (folder == null || r.folder === folder || ((args.below === true || args.folder == null || String(args.folder).trim() === '') && r.folder.startsWith(`${folder}/`))) && (!args.file || r.file === String(args.file)));
+        const files = rep.files.slice(0, 15).map(({ _phones, ...f }) => f);
+        if (args.email === true) {
+          const mine = listOf((await first(env, `SELECT emails FROM ai_phones WHERE phone = ?`, phone || who))?.emails);
+          const to = admin && args.to ? [String(args.to).trim()] : mine;
+          if (!to.length) throw new Error('אין כתובת מייל בכרטיס של הלקוח. המנהל יכול להוסיף אותה');
+          const attach = [{ filename: `listening-${dates[0]}.csv`, content: btoa(String.fromCharCode(...new TextEncoder().encode(listeningCsv(pickRows, own.root)))) }];
+          if (subs) {
+            const heard = new Set(pickRows.map((r) => r.phone));
+            const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+            const csv = '﻿' + [['טלפון', 'שמע'], ...[...subs].map((p) => [p, heard.has(p) ? 'כן' : 'לא'])].map((l) => l.map(cell).join(',')).join('\r\n');
+            attach.push({ filename: `tzintuk-${args.tzintuk_list}-listened.csv`, content: btoa(String.fromCharCode(...new TextEncoder().encode(csv))) });
+          }
+          const facts = [['ימים', `${dates.at(-1)} עד ${dates[0]}`], ['השמעות', String(rep.plays)], ['מאזינים שונים', String(rep.listeners)], ['דקות האזנה', String(rep.minutes)]];
+          if (rep.subscribers) facts.push([`מנויי רשימה ${args.tzintuk_list} ששמעו`, `${rep.subscribers.listened} מתוך ${rep.subscribers.total}`]);
+          for (const addr of to) await sendMail(env, { to: addr, subject: `דוח האזנה: ${sys.name}`, html: cardHtml(`דוח האזנה: ${sys.name}`, facts, 'מצורף הפירוט המלא (נפתח באקסל).'), text: facts.map((x) => x.join(': ')).join('\n'), attachments: attach });
+          return { sent_to: to.map((x) => x.replace(/^(.).*(@.*)$/, '$1…$2')), plays: rep.plays, listeners: rep.listeners };
+        }
+        const out = { system: sys.name, dates: dates.length > 1 ? `${dates.at(-1)} עד ${dates[0]}` : dates[0], plays: rep.plays, listeners: rep.listeners, minutes: rep.minutes, files, more_files: rep.files.length > 15 ? rep.files.length - 15 : undefined };
+        if (rep.subscribers) out.tzintuk_list = { list: String(args.tzintuk_list), ...rep.subscribers };
+        if (args.show_phones === true && subs) {
+          const heard = new Set(pickRows.map((r) => r.phone));
+          out.tzintuk_list.who_did_not_listen = [...subs].filter((p) => !heard.has(p)).slice(0, 40);
+        }
+        out.note = 'listeners = מספרי טלפון שונים; to_the_end = ששמעו עד הסוף (או כמעט). בטלפון אמור סיכום קצר; פירוט מלא אפשר לשלוח למייל (email=true).';
+        return out;
+      }
+      if (name === 'access_list') {
+        const sys = pick(args.system);
+        const own = rulesOfSystem(sys);
+        const all_ = await templates(sys.token, fetchImpl);
+        const mine = admin ? all_ : all_.filter((t) => own.templates.includes(t.number));
+        if (!mine.length) throw new Error(`במערכת ${sys.name} לא הוגדרו רשימות תפוצה שמותר לנהל דרך העוזר. המנהל יכול להגדיר אותן בהגדרות המערכת`);
+        const act = args.action || 'lists';
+        if (act === 'lists' || !args.list) return { system: sys.name, lists: mine.map(({ id, ...t }) => t), note: 'number = מספר הרשימה במערכת (כמו בהגדרות השלוחות). להוספה או הסרה: action=add/remove עם list ו-phone' };
+        const t = mine.find((x) => x.number === String(args.list) || x.name === String(args.list));
+        if (!t) throw new Error(`אין רשימה ${args.list} שמותר לנהל. הרשימות: ${mine.map((x) => `${x.number} (${x.name})`).join(', ')}`);
+        if (act === 'show') { const e = await templateEntries(sys.token, t.id, fetchImpl); return { list: t.number, name: t.name, count: e.length, entries: e.slice(0, 80).map(({ rowid, ...x }) => x) }; }
+        const p = normalizePhone(String(args.phone || ''));
+        if (!p) throw new Error('מספר טלפון לא תקין');
+        if (!['add', 'remove'].includes(act)) throw new Error('action: lists / show / add / remove');
+        if (args.confirmed !== true) return { needs_confirmation: true, system: sys.name, list: `${t.number} (${t.name})`, action: act === 'add' ? 'הוספה' : 'הסרה', phone: p, name: args.name || undefined, note: 'אמור את המספר (ספרה ספרה), לאיזו רשימה ומה ייעשה, ושאל אם לבצע. בצע עם confirmed=true רק אחרי אישור מפורש' };
+        const r = act === 'add' ? await addToTemplate(sys.token, t.id, p, String(args.name || '').slice(0, 60), fetchImpl) : await removeFromTemplate(sys.token, t.id, p, fetchImpl);
+        if (!r.already && !r.missing) await sysLog(env, { system: sys, kind: 'access', detail: `${act === 'add' ? 'נוסף' : 'הוסר'} ${p} ${act === 'add' ? 'לרשימת' : 'מרשימת'} תפוצה ${t.number} (${t.name})`, via, who });
+        return { done: true, list: `${t.number} (${t.name})`, phone: p, ...r };
       }
       if (name === 'list_tzintuk') {
         /** A tzintuk that Yemot refused is logged too, with what was asked and Yemot's answer. */

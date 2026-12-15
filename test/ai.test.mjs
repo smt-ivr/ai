@@ -1170,7 +1170,7 @@ test('admin: clients with several systems, system rules, and drafts published or
   const s1 = (await req('POST', 'systems', { name: 'א', token: 'aaaa:pw1', rules: { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask' } })).data.id;
   const s2 = (await req('POST', 'systems', { name: 'ב', token: 'bbbb:pw1' })).data.id;
   const systems = (await req('GET', 'systems')).data;
-  assert.deepEqual(JSON.parse(systems.find((x) => x.id === s1).rules), { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask', systemMessages: true, tzintuk: false, forms: false, guide: '', root: '', lists: [], callerId: '' });
+  assert.deepEqual(JSON.parse(systems.find((x) => x.id === s1).rules), { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask', systemMessages: true, tzintuk: false, forms: false, guide: '', root: '', lists: [], templates: [], callerId: '' });
   assert.equal((await req('PUT', 'phones/0501112222', { name: 'משה', system_ids: [s1, s2], emails: 'moshe@example.com' })).status, 200);
   assert.equal((await req('PUT', 'phones/0501113333', { name: 'אחר', emails: 'Moshe@example.com' })).status, 400); // an e-mail of one client only
   assert.equal((await req('PUT', 'phones/0501113333', { name: 'אחר', system_ids: [999] })).status, 400);
@@ -1969,4 +1969,42 @@ test('a take: what was said in it is written down and shown to the AI, which nev
   const lines = (await clientFiles(env, '0501230000', { callId: 'c9' })).join('\n');
   assert.match(lines, /נאמר בה: "2 שנ׳: מזל טוב לרגל החתונה"/);
   assert.match(lines, /אינו ההקלטה/);
+});
+
+test('listening reports from Yemot logs, and distribution lists by their number in the system', async () => {
+  const { lengthSec, lastDays, listeningRows, listeningReport, templates, addToTemplate, removeFromTemplate } = await import('../src/stats.js');
+  assert.equal(lengthSec('0:1:05'), 65);
+  assert.deepEqual(lastDays(3, '2026-12-14'), ['2026-12-14', '2026-12-13', '2026-12-12']);
+  const day = [
+    { Folder: '6/1', Current: '012', Phone: '0501110000', TimeTotal: '36', FileLength: '0:0:36', PositionStop: '-1' },
+    { Folder: '6/1', Current: '012', Phone: '0501110000', TimeTotal: '5', FileLength: '0:0:36', PositionStop: '4480' },
+    { Folder: '6/1', Current: '012', Phone: '0502220000', TimeTotal: '10', FileLength: '0:0:36', PositionStop: '10000' },
+    { Folder: '1/1', Current: '1180', Phone: '0503330000', TimeTotal: '30', FileLength: '0:0:30', PositionStop: '-1' },
+  ];
+  const calls = [], tpl = [{ templateId: 20, description: 'ב' }, { templateId: 10, description: 'א', entriesCount: 1 }];
+  let entries = [{ rowid: 7, phone: '0504440000', name: 'x', blocked: false }];
+  const f = async (url) => {
+    const u = new URL(url); const a = u.pathname.split('/').pop(); calls.push([a, Object.fromEntries(u.searchParams)]);
+    if (a === 'RenderYMGRFile') return new Response(JSON.stringify(u.searchParams.get('wath').includes('2026-12-14') ? { responseStatus: 'OK', data: day } : { responseStatus: 'ERROR' }));
+    if (a === 'GetTemplates') return new Response(JSON.stringify({ responseStatus: 'OK', templates: tpl }));
+    if (a === 'GetTemplateEntries') return new Response(JSON.stringify({ responseStatus: 'OK', entries }));
+    return new Response('{"responseStatus":"OK"}');
+  };
+  const { rows, any } = await listeningRows('t', ['2026-12-14', '2026-12-13'], f);
+  assert.equal(any, true); assert.equal(rows.length, 4);
+  // a line inside a system (root 6): only its folders, shown in its own numbering
+  const rep = listeningReport(rows, { folder: '6', below: true, root: '6', subscribers: new Set(['0501110000', '0509990000']) });
+  assert.equal(rep.plays, 3); assert.equal(rep.listeners, 2);
+  assert.equal(rep.files[0].folder, '/1'); assert.equal(rep.files[0].to_the_end, 1);
+  assert.deepEqual(rep.subscribers, { total: 2, listened: 1, not_listened: 1 });
+  // lists by number: the order of their ids (as ext.ini counts them)
+  assert.deepEqual((await templates('t', f)).map((x) => [x.number, x.id, x.name]), [['1', 10, 'א'], ['2', 20, 'ב']]);
+  assert.deepEqual(await addToTemplate('t', 10, '0504440000', '', f), { already: true });
+  assert.deepEqual(await addToTemplate('t', 10, '0505550000', 'חדש', f), { added: true, unblocked: false });
+  assert.deepEqual(calls.at(-1), ['UpdateTemplateEntry', { token: 't', templateId: '10', phone: '0505550000', name: 'חדש' }]);
+  assert.deepEqual(await removeFromTemplate('t', 10, '0504440000', f), { removed: true });
+  assert.deepEqual(calls.at(-1), ['UpdateTemplateEntries', { token: 't', templateId: '10', rowids: '7', action: 'delete' }]);
+  entries = [{ rowid: 8, phone: '0506660000', blocked: true }];
+  assert.deepEqual(await addToTemplate('t', 10, '0506660000', '', f), { added: false, unblocked: true });
+  assert.deepEqual(calls.at(-1)[1], { token: 't', templateId: '10', rowid: '8', blocked: '0' });
 });
