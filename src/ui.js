@@ -1407,7 +1407,7 @@ const SVIA = { email: 'מייל', phone: 'טלפון', admin: 'ממשק' };
 // each kind of action: its name, icon and color
 const ACT = {
   upload: ['הועלה', 'send', 'ok'], draft: ['נוצרה טיוטה', 'chat', 'gold'], discard: ['טיוטה בוטלה', 'x', ''], error: ['נכשל', 'alert', 'danger'],
-  list: ['צפייה בשלוחה', 'search', ''], tzintuk: ['צינתוק לרשימה', 'bell', 'gold'], check: ['בדיקה לפני העלאה', 'shield', ''], play: ['השמעה מהמערכת', 'phone', ''],
+  list: ['צפייה בשלוחה', 'search', ''], tzintuk: ['צינתוק לרשימה', 'bell', 'gold'], tzfail: ['צינתוק נכשל', 'alert', 'danger'], check: ['בדיקה לפני העלאה', 'shield', ''], play: ['השמעה מהמערכת', 'phone', ''],
 };
 const ACT_KINDS = [['', 'הכל'], ['upload', 'העלאות'], ['draft', 'טיוטות'], ['error', 'כשלונות'], ['look', 'צפיות והשמעות'], ['tzintuk', 'צינתוקים']];
 

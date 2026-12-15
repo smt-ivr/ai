@@ -1815,6 +1815,11 @@ test('scheduled tzintukim: once at a time or every week, as a task in the system
   assert.equal(r.scheduled, true);
   assert.deepEqual([made[0].taskType, made[0].typeList, made[0].toList, made[0].checkIsKodesh, made[0].hour, made[0].minute], ['RunTzintuk', 'tzl', 'שיעורים', '1', '20', '30']);
   assert.equal(made[0].callerId, '043132739');
+  // Yemot refuses: the failure is in the system's activity log, with Yemot's answer
+  const fail = callFunctions(env, { cfg: { webSearch: false }, phone: '0501230000', callId: 'c1', systems: await systemsFor(env, { phone: '0501230000' }), fetchImpl: async (url, o) => (/CreateTask/.test(url) ? new Response('{"responseStatus":"ERROR","message":"Caller id not approved"}') : f(url, o)) });
+  await assert.rejects(fail.run('list_tzintuk', { list: 'שיעורים', when, confirmed: true }), /זיהוי היוצא/);
+  const logged = await env.DB.prepare(`SELECT kind, detail FROM ai_sys_log WHERE kind = 'tzfail'`).first();
+  assert.match(logged.detail, /בלי זיהוי יוצא: ימות המשיח: Caller id not approved$/);
   assert.deepEqual((await fns.run('list_tzintuk', { action: 'scheduled' })).scheduled.map((t) => t.task), [7]);
   assert.equal((await fns.run('list_tzintuk', { action: 'cancel', task_id: 7 })).needs_confirmation, true);
   await assert.rejects(fns.run('list_tzintuk', { action: 'cancel', task_id: 8, confirmed: true }), /אין צינתוק מתוזמן/);

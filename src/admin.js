@@ -129,7 +129,7 @@ const ACTIVITY = `SELECT * FROM (
   SELECT 'j' || j.id AS key, j.system_id, j.via, j.who, CASE j.status WHEN 'ok' THEN 'upload' ELSE j.status END AS kind, j.request, j.result AS detail, j.ms, j.at FROM ai_jobs j
   UNION ALL SELECT 'd' || d.id, d.system_id, d.via, d.who, 'discard', '', '/' || CASE WHEN d.target_folder != '' THEN d.target_folder || '/' ELSE '' END || d.target_file, 0, COALESCE(d.done_at, d.at) FROM ai_drafts d WHERE d.status = 'discarded'
   UNION ALL SELECT 'l' || l.id, l.system_id, l.via, l.who, l.kind, '', l.detail, 0, l.at FROM ai_sys_log l)`;
-const KINDS = { upload: ['upload'], draft: ['draft', 'discard'], error: ['error'], look: ['list', 'check', 'play'], tzintuk: ['tzintuk'] };
+const KINDS = { upload: ['upload'], draft: ['draft', 'discard'], error: ['error', 'tzfail'], look: ['list', 'check', 'play'], tzintuk: ['tzintuk', 'tzfail'] };
 
 async function activity(env, url) {
   const q = url.searchParams, where = [], args = [];

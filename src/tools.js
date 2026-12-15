@@ -368,12 +368,16 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
           ...(made.length ? { made_by_us: made.map((d) => ({ draft: d.id, uploaded: d.done_at, how: (() => { try { return JSON.parse(d.params); } catch { return d.params; } })() })), made_note: 'הקובץ הזה הוכן כאן: how הם המקורות (source, sources, music.source). לשינוי (מוזיקה חזקה יותר, פתיח ארוך יותר …) ערוך מהמקורות האלה, לא מהקובץ הממוזג' } : {}) };
       }
       if (name === 'list_tzintuk') {
+        /** A tzintuk that Yemot refused is logged too, with what was asked and Yemot's answer. */
+        const tzTry = async (sys, what, fn) => {
+          try { return await fn(); } catch (e) { await sysLog(env, { system: sys, kind: 'tzfail', detail: `${what}: ${String(e?.message || e).replace(/ הזיהוי היוצא[\s\S]*$/, '')}`, via, who }); throw e; }
+        };
         const sys = pick(args.system);
         if (!rulesOfSystem(sys).tzintuk) throw new Error(`במערכת ${sys.name} לא מותר להוציא צינתוקים דרך העוזר. המנהל יכול לאפשר זאת בהגדרות המערכת`);
         if (args.action === 'scheduled') { const tasks = await tzintukTasks(sys.token, fetchImpl); return { system: sys.name, scheduled: tasks, note: tasks.length ? 'אמור מתי כל צינתוק יצא ולאיזו רשימה' : 'אין צינתוקים מתוזמנים' }; }
         if (args.action === 'cancel') {
           if (args.confirmed !== true) return { needs_confirmation: true, task: args.task_id, note: 'אמור איזה צינתוק מתוזמן יבוטל, ובטל (confirmed=true) רק אחרי אישור מפורש' };
-          const r = await cancelTzintukTask(sys.token, args.task_id, fetchImpl);
+          const r = await tzTry(sys, `ביטול צינתוק מתוזמן ${args.task_id}`, () => cancelTzintukTask(sys.token, args.task_id, fetchImpl));
           await sysLog(env, { system: sys, kind: 'tzintuk', detail: `ביטול צינתוק מתוזמן ${args.task_id}`, via, who });
           return { ...r, system: sys.name };
         }
@@ -384,11 +388,11 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         const later = args.when ? tzintukTime(args.when, args.days) : null; // checked before asking: a wrong time is told now
         if (args.confirmed !== true) return { needs_confirmation: true, system: sys.name, list: l.name, subscribers: l.subscribers, ...(later ? { when: later.text } : {}), ...(args.caller_id ? { caller_id: args.caller_id } : {}), note: later ? 'אמור לאיזו רשימה, כמה רשומים ומתי בדיוק יצא הצינתוק, ושאל אם לתזמן. תזמן עם confirmed=true רק אחרי אישור מפורש' : 'אמור לאיזו רשימה וכמה רשומים יקבלו צינתוק, ושאל אם לשלוח. שלח עם confirmed=true רק אחרי אישור מפורש' };
         if (later) {
-          const r = await scheduleTzintuk(sys.token, { list: l.name, when: args.when, days: args.days, skipHoly: args.skip_holy !== false, callerId: args.caller_id }, fetchImpl);
+          const r = await tzTry(sys, `תזמון לרשימה ${l.name} ${later.text}${args.caller_id ? ` מזיהוי ${args.caller_id}` : ' בלי זיהוי יוצא'}`, () => scheduleTzintuk(sys.token, { list: l.name, when: args.when, days: args.days, skipHoly: args.skip_holy !== false, callerId: args.caller_id }, fetchImpl));
           await sysLog(env, { system: sys, kind: 'tzintuk', detail: `תזמון לרשימה ${l.name} ${r.when}`, via, who });
           return { scheduled: true, system: sys.name, list: l.name, subscribers_now: l.subscribers, when: r.when, task: r.task, skip_holy: args.skip_holy !== false, note: 'הצינתוק יוצא מהמערכת עצמה בזמן שנקבע. אפשר לראות (action=scheduled) ולבטל (action=cancel)' };
         }
-        const r = await listTzintuk(sys.token, l.name, fetchImpl, args.caller_id);
+        const r = await tzTry(sys, `רשימה ${l.name} (${l.subscribers} רשומים)${args.caller_id ? ` מזיהוי ${args.caller_id}` : ' בלי זיהוי יוצא'}`, () => listTzintuk(sys.token, l.name, fetchImpl, args.caller_id));
         await sysLog(env, { system: sys, kind: 'tzintuk', detail: `רשימה ${l.name} (${l.subscribers} רשומים)`, via, who });
         return { sent: true, system: sys.name, list: l.name, subscribers: l.subscribers, calls: r.callsCount ?? undefined };
       }
