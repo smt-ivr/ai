@@ -9,7 +9,7 @@ import { all, first, geminiKey, getConfig, getKey, getPhone, init, normalizePhon
 import { aboutTheService, ask, offTopicText, onTopic, shorten, speak } from './gemini.js';
 import { forgetJar } from './web.js';
 import { closeBrowser } from './browser.js';
-import { playCopy, recentTakes, saveTake, systemsFor } from './files.js';
+import { playCopy, recentTakes, saveTake, systemsFor, transcribeTake } from './files.js';
 import { pendingDrafts } from './drafts.js';
 import { convKey, historyOf } from './memory.js';
 import { listReports } from './reports.js';
@@ -309,6 +309,8 @@ async function onTake(c, n) {
   await run(c.env, `UPDATE ai_calls SET take = NULL WHERE call_id = ?`, c.callId);
   c.conv.take = null;
   console.log('[ivr-ai] take', id, c.phone);
+  // while the caller says what to do with it, its words are written down for the AI
+  if (c.ctx?.waitUntil) c.ctx.waitUntil(transcribeTake(c.env, id, c.fetchImpl).catch((e) => console.error('[ivr-ai] take text', e?.message || e)));
   return listen(c, [T.takeSaved], n + 1);
 }
 
@@ -415,8 +417,9 @@ export async function clientFiles(env, phone, { callId = null, hasSystem = true 
   const drafts = await pendingDrafts(env, phone);
   if (drafts.length) lines.push(`טיוטות שמחכות להחלטה (עוד לא הועלו), מהחדשה: ${drafts.map((d) => `טיוטה ${d.id} ל-${d.system} /${d.target_folder ? `${d.target_folder}/` : ''}${d.target_file} (${d.seconds ?? '?'} שנ׳, נוצרה ${hhmm(d.at)})`).join(', ')}.`);
   const takes = await recentTakes(env, phone, 5);
-  if (takes.length) lines.push(`הקלטות וקבצים של הלקוח (מהחדש): ${takes.map((t) => `take:${t.id} (${String(t.call_id).startsWith('mail:') ? 'קובץ ששלח במייל' : t.call_id === callId ? 'הוקלט בשיחה הזו' : 'הוקלט בטלפון'}, ${hhmm(t.at)})`).join(', ')}.`);
+  if (takes.length) lines.push(`הקלטות וקבצים של הלקוח (מהחדש): ${takes.map((t) => `take:${t.id} (${String(t.call_id).startsWith('mail:') ? 'קובץ ששלח במייל' : t.call_id === callId ? 'הוקלט בשיחה הזו' : 'הוקלט בטלפון'}, ${hhmm(t.at)})${t.text ? ` נאמר בה: "${String(t.text).replace(/\s+/g, ' ')}"` : ''}`).join('; ')}.`);
   if (takes[0] && callId && takes[0].call_id === callId) lines.push(`ההקלטה האחרונה שהוקלטה בשיחה הזו היא take:${takes[0].id}. כשמדברים על "ההקלטה" או "מה שהקלטתי", זו היא.`);
+  if (takes.length) lines.push('חשוב: השמע שמצורף לשאלה הוא מה שהמתקשר אומר לך עכשיו (הוראות), ואינו ההקלטה. מה יש בהקלטה יודעים רק מ"נאמר בה" שלמעלה או מ-describe_file. לעולם אל תאמר שההקלטה ריקה, שגויה או שיש בה רק הוראות בלי לבדוק כך.');
   const mats = await all(env, `SELECT id, kind, name, origin, at FROM ai_library WHERE phone = ? ORDER BY id DESC LIMIT 15`, phone).catch(() => []);
   if (mats.length) lines.push(`החומרים השמורים של הלקוח (מהחדש; הכל בכלי list_materials): ${mats.map((m) => `lib:${m.id} "${m.name}" (${m.kind === 'text' ? 'טקסט' : 'שמע'}${m.origin === 'mail' ? ', נשלח במייל' : ''}, ${hhmm(m.at)})`).join(', ')}.`);
   const jobs = await all(env, `SELECT id, status, request, result, at FROM ai_jobs WHERE who = ? AND at > ? ORDER BY id DESC LIMIT 5`, phone, nowSec() - 3600);

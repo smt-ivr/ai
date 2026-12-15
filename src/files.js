@@ -5,7 +5,7 @@
 // to e-mail addresses and phones: mail from a linked address, or a call from a linked phone, works on that system.
 import { all, first, listOf, moveClients, nowSec, phoneOfEmail, run } from './data.js';
 import { base64, download, remove, upload, yemotToken } from './yemot.js';
-import { findPhrase, makeMusic, speak, VOICES } from './gemini.js';
+import { describeAudio, findPhrase, makeMusic, speak, VOICES } from './gemini.js';
 import { geminiKey, getConfig } from './data.js';
 import { clean, compress, crossJoin, echo, encodeWav, fade, join, loudness, mixMusic, parseWav, pitchShift, reverb, seconds, splice, split, timeStretch, trim, trimSilence, voicePreset } from './wav.js';
 import { blockedBy, makeDraft, rulesOfSystem } from './drafts.js';
@@ -405,7 +405,20 @@ export async function keepAudio(env, ctx, audio, { name, note = '', origin }) {
 }
 
 /** The caller's recent takes, newest first. */
-export const recentTakes = (env, phone, limit = 5) => all(env, `SELECT id, at, call_id FROM ai_takes WHERE phone = ? ORDER BY id DESC LIMIT ?`, phone, limit);
+export const recentTakes = (env, phone, limit = 5) => all(env, `SELECT id, at, call_id, text FROM ai_takes WHERE phone = ? ORDER BY id DESC LIMIT ?`, phone, limit);
+
+/**
+ * What was said in a take, kept with it: the AI knows the content of the recording without guessing
+ * (it hears only what the caller says to it, never the take itself).
+ */
+export async function transcribeTake(env, id, fetchImpl = fetch) {
+  const row = await first(env, `SELECT path FROM ai_takes WHERE id = ?`, id);
+  if (!row) return null;
+  const a = parseWav(new Uint8Array(await download(await yemotToken(env), `${row.path}.wav`, fetchImpl)));
+  const text = (await describeAudio({ key: await geminiKey(env), cfg: await getConfig(env), wavBase64: base64(encodeWav(a.samples, a.rate)), request: 'כתוב מה נאמר בהקלטה, ברצף ובלי זמנים (עד 400 תווים; אם ארוך יותר, ההתחלה ו"…"). אם אין בה דיבור, כתוב: אין דיבור.', fetchImpl })).slice(0, 500);
+  await run(env, `UPDATE ai_takes SET text = ? WHERE id = ?`, `${Math.round(seconds(a))} שנ׳: ${text}`, id);
+  return text;
+}
 
 /** Registers a take (idempotent per call and question). Returns its id. */
 export async function saveTake(env, { phone, callId, qName, path, material = true }) {

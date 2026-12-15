@@ -1945,3 +1945,23 @@ test('forms: opening and closing times in Israel time, and the list as a file', 
   assert.ok(csv.startsWith('﻿"מספר אישור","טלפון","תאריך","מקומות"'));
   assert.match(csv, /"1","0500000000",".*","2"$/);
 });
+
+test('a take: what was said in it is written down and shown to the AI, which never guesses its content', async () => {
+  const { env } = await setup();
+  const { saveTake, transcribeTake } = await import('../src/files.js');
+  const { clientFiles } = await import('../src/ivr.js');
+  const { encodeWav } = await import('../src/wav.js');
+  env.YEMOT_TOKEN = 'own:pw';
+  const id = await saveTake(env, { phone: '0501230000', callId: 'c9', qName: 'q3', path: '/aiq/c9_3' });
+  const wav = encodeWav(new Float32Array(8000 * 2), 8000);
+  const f = async (url) => {
+    if (String(url).includes('generativelanguage')) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'מזל טוב לרגל החתונה' }] } }] }));
+    return new Response(wav);
+  };
+  await transcribeTake(env, id, f);
+  const row = await env.DB.prepare(`SELECT text FROM ai_takes WHERE id = ?`).bind(id).first();
+  assert.equal(row.text, '2 שנ׳: מזל טוב לרגל החתונה');
+  const lines = (await clientFiles(env, '0501230000', { callId: 'c9' })).join('\n');
+  assert.match(lines, /נאמר בה: "2 שנ׳: מזל טוב לרגל החתונה"/);
+  assert.match(lines, /אינו ההקלטה/);
+});
