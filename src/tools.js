@@ -206,7 +206,7 @@ export const FILE_NOTE = [
   'בלי name הקובץ מקבל את המספר הפנוי הבא בשלוחה. בחלוקה לחלקים כל חלק מקבל מספר משלו. זמנים כמו "דקה וחצי" המר לשניות (90).',
   'חומרים שמורים (list_materials, save_material, read_material, update_material): לכל לקוח יש מאגר חומרים שנשמר עד שמוחקים, משותף לטלפון ולמייל. כל קובץ שהלקוח שולח במייל, כל הקלטה וכל מוזיקת רקע שנוצרה נשמרים שם אוטומטית. כשהלקוח שולח או אומר טקסט שירצה בהמשך (מילים לשיר, נוסח הודעה) או מבקש "תשמור", שמור עם save_material בשם ברור. כשהוא מזכיר משהו בשם ("השיר ששלחתי", "המילים של הפתיח"), חפש ב-list_materials והשתמש ב-lib:<מספר> כמקור ב-audio_job (גם כמוזיקת רקע). לעולם אל תאמר שאין לך גישה למה שנשלח במייל: בדוק בחומרים.',
   'לפני שינוי קובץ שכבר הועלה (להגביר מוזיקה, להוסיף פתיח …) בדוק אותו ב-check_target: אם הוא הוכן כאן, made_by_us מראה מאילו מקורות (ההקלטה הנקייה והמוזיקה, lib:<מספר>). הכן מחדש מהמקורות, ולא תאמר שאי אפשר.',
-  'list_tzintuk: צינתוק חינמי לרשימת צינתוקים במערכת של הלקוח, אם המערכת מאפשרת. תמיד קודם בלי list: אמור אילו רשימות יש וכמה רשומים בכל אחת, ושאל לאיזו רשימה לשלוח (גם אם יש רק אחת). כשהוא בוחר, אמור שוב את שם הרשימה וכמה רשומים יקבלו את הצינתוק, ושלח (confirmed=true) רק אחרי אישור מפורש. אפשר גם רק לבדוק כמה רשומים ברשימה, בלי לשלוח. תזמון מראש: when עם תאריך ושעה מלאים בשעון ישראל ("מחר בשמונה בערב" המר לפי התאריך של היום; אם לא ברור אם בבוקר או בערב, שאל), או days ושעה לצינתוק קבוע כל שבוע. לפני אישור אמור את הזמן המדויק כפי שהכלי החזיר. ברירת המחדל לא מצלצלת בשבת ובחג. לבקשה "אילו צינתוקים מתוזמנים" action=scheduled, ולביטול action=cancel עם task_id ואישור.',
+  'list_tzintuk: צינתוק חינמי לרשימת צינתוקים במערכת של הלקוח, אם המערכת מאפשרת. תמיד קודם בלי list: אמור אילו רשימות יש וכמה רשומים בכל אחת, ושאל לאיזו רשימה לשלוח (גם אם יש רק אחת). כשהוא בוחר, אמור שוב את שם הרשימה וכמה רשומים יקבלו את הצינתוק, ושלח (confirmed=true) רק אחרי אישור מפורש. אפשר גם רק לבדוק כמה רשומים ברשימה, בלי לשלוח. תזמון מראש: when עם תאריך ושעה מלאים בשעון ישראל ("מחר בשמונה בערב" המר לפי התאריך של היום; אם לא ברור אם בבוקר או בערב, שאל), או days ושעה לצינתוק קבוע כל שבוע. לפני אישור אמור את הזמן המדויק כפי שהכלי החזיר. ברירת המחדל לא מצלצלת בשבת ובחג. לבקשה "אילו צינתוקים מתוזמנים" action=scheduled, ולביטול action=cancel עם task_id ואישור. זיהוי יוצא: אם בהנחיות המערכת כתוב מאיזה זיהוי שולחים לכל רשימה, שלח אותו ב-caller_id (בשליחה ובתזמון), ואמור אותו באישור.',
   'list_folder: רשימת הקבצים בשלוחה, כדי לדעת מה יש בה. כדי להשמיע למתקשר קובץ קיים במערכת (הודעה, שיעור), הפעל play_file מסוג ext עם path כמו 3/000.',
   'start_recording: כשהמתקשר רוצה להקליט עכשיו (הודעה, שיעור, ברכה) כדי להעלות לשלוחה. אחרי התשובה שלך הוא ישמע צליל, יקליט ויסיים בסולמית. כתוב רק משפט קצר כמו "הקליטו אחרי הצליל, ובסיום הקישו סולמית". אחרי ההקלטה היא נשמרת כ-take:<מספר>, ואז שאל לאיזו שלוחה להעלות ואם לערוך. אפשר להשמיע לו אותה עם play_file מסוג take.',
   'עריכה מקצועית ב-audio_job (אפשר כמה יחד): remove להוצאת קטע (לפי מילים phrase או from-to), replace להחלפת קטע במקור אחר, insert להוספה באמצע (after_phrase / before_phrase / at בשניות או end), clean לניקוי רעשים וזמזום, silence לקיצוץ שקט בהתחלה ובסוף ולקיצור הפסקות ארוכות (max_pause), compress לעוצמה אחידה ("סאונד של רדיו"), speed למהירות בלי שינוי גובה הקול, pitch לגובה הקול בחצאי טונים, voice לשינוי קול מוכן, fade לכניסה ויציאה הדרגתית, crossfade למעבר חלק בין קבצים מחוברים.',
@@ -311,6 +311,7 @@ export const FILE_DECLARATIONS = [
       skip_holy: { type: 'BOOLEAN', description: 'בתזמון: לא לצלצל בשבת ובחג (ברירת מחדל כן)' },
       action: { type: 'STRING', enum: ['send', 'scheduled', 'cancel'], description: 'send שליחה או תזמון (ברירת מחדל), scheduled רשימת הצינתוקים המתוזמנים, cancel ביטול צינתוק מתוזמן' },
       task_id: { type: 'INTEGER', description: 'בביטול: מספר הצינתוק המתוזמן' },
+      caller_id: { type: 'STRING', description: 'הזיהוי היוצא של הצינתוק (מספר מאושר במערכת), לפי הנחיות המערכת לרשימה הזו' },
       confirmed: { type: 'BOOLEAN', description: 'רק אחרי אישור מפורש' } } },
   },
   {
@@ -381,13 +382,13 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         const l = lists.find((x) => x.name === String(args.list).trim());
         if (!l) throw new Error(`אין רשימה בשם ${args.list}. יש: ${lists.map((x) => x.name).join(', ')}`);
         const later = args.when ? tzintukTime(args.when, args.days) : null; // checked before asking: a wrong time is told now
-        if (args.confirmed !== true) return { needs_confirmation: true, system: sys.name, list: l.name, subscribers: l.subscribers, ...(later ? { when: later.text } : {}), note: later ? 'אמור לאיזו רשימה, כמה רשומים ומתי בדיוק יצא הצינתוק, ושאל אם לתזמן. תזמן עם confirmed=true רק אחרי אישור מפורש' : 'אמור לאיזו רשימה וכמה רשומים יקבלו צינתוק, ושאל אם לשלוח. שלח עם confirmed=true רק אחרי אישור מפורש' };
+        if (args.confirmed !== true) return { needs_confirmation: true, system: sys.name, list: l.name, subscribers: l.subscribers, ...(later ? { when: later.text } : {}), ...(args.caller_id ? { caller_id: args.caller_id } : {}), note: later ? 'אמור לאיזו רשימה, כמה רשומים ומתי בדיוק יצא הצינתוק, ושאל אם לתזמן. תזמן עם confirmed=true רק אחרי אישור מפורש' : 'אמור לאיזו רשימה וכמה רשומים יקבלו צינתוק, ושאל אם לשלוח. שלח עם confirmed=true רק אחרי אישור מפורש' };
         if (later) {
-          const r = await scheduleTzintuk(sys.token, { list: l.name, when: args.when, days: args.days, skipHoly: args.skip_holy !== false }, fetchImpl);
+          const r = await scheduleTzintuk(sys.token, { list: l.name, when: args.when, days: args.days, skipHoly: args.skip_holy !== false, callerId: args.caller_id }, fetchImpl);
           await sysLog(env, { system: sys, kind: 'tzintuk', detail: `תזמון לרשימה ${l.name} ${r.when}`, via, who });
           return { scheduled: true, system: sys.name, list: l.name, subscribers_now: l.subscribers, when: r.when, task: r.task, skip_holy: args.skip_holy !== false, note: 'הצינתוק יוצא מהמערכת עצמה בזמן שנקבע. אפשר לראות (action=scheduled) ולבטל (action=cancel)' };
         }
-        const r = await listTzintuk(sys.token, l.name, fetchImpl);
+        const r = await listTzintuk(sys.token, l.name, fetchImpl, args.caller_id);
         await sysLog(env, { system: sys, kind: 'tzintuk', detail: `רשימה ${l.name} (${l.subscribers} רשומים)`, via, who });
         return { sent: true, system: sys.name, list: l.name, subscribers: l.subscribers, calls: r.callsCount ?? undefined };
       }

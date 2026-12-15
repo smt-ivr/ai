@@ -50,9 +50,15 @@ export async function systemLists(token, fetchImpl = fetch) {
   return (d.lists || []).map((l) => ({ name: String(l.listName), subscribers: +l.subscribers || 0 }));
 }
 /** A free tzintuk to everyone on a list of the system. */
-export async function listTzintuk(token, list, fetchImpl = fetch) {
-  const d = await api('RunTzintuk', { token, phones: `tzl:${list}`, TzintukTimeOut: '9' }, fetchImpl);
-  if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || 'הצינתוק לא נשלח'}`);
+const CID_NOTE = ' הזיהוי היוצא (caller_id) צריך להיות מספר מאושר במערכת: בדוק בהנחיות המערכת מאיזה זיהוי שולחים לכל רשימה, ואם לא כתוב שם, שאל את המשתמש.';
+const cidError = (d, what) => `ימות המשיח: ${d.message || what}${/caller|זיהוי/i.test(d.message || '') ? CID_NOTE : ''}`;
+/** A caller id as Yemot takes it: digits only (043-132739 -> 043132739). */
+const cleanCid = (c) => String(c ?? '').replace(/[^\d]/g, '');
+
+export async function listTzintuk(token, list, fetchImpl = fetch, callerId = '') {
+  const cid = cleanCid(callerId);
+  const d = await api('RunTzintuk', { token, phones: `tzl:${list}`, TzintukTimeOut: '9', ...(cid ? { callerId: cid } : {}) }, fetchImpl);
+  if (d.responseStatus !== 'OK') throw new Error(cidError(d, 'הצינתוק לא נשלח'));
   return d;
 }
 
@@ -94,9 +100,9 @@ export async function scheduleTzintuk(token, { list, when, days = null, skipHoly
   const time = tzintukTime(when, days);
   const d = await api('CreateTask', {
     token, taskType: 'RunTzintuk', active: '1', typeList: 'tzl', toList: list, checkIsKodesh: skipHoly ? '1' : '0',
-    description: `צינתוק לרשימה ${list} (העוזר הטלפוני)`, ...time.fields, ...(callerId ? { callerId } : {}),
+    description: `צינתוק לרשימה ${list} (העוזר הטלפוני)`, ...time.fields, ...(cleanCid(callerId) ? { callerId: cleanCid(callerId) } : {}),
   }, fetchImpl);
-  if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || 'התזמון לא נוצר'}${/10|limit|max/i.test(d.message || '') ? ' (במערכת אפשר עד 10 משימות פעילות)' : ''}`);
+  if (d.responseStatus !== 'OK') throw new Error(`${cidError(d, 'התזמון לא נוצר')}${/limit|max|10 /i.test(d.message || '') ? ' (במערכת אפשר עד 10 משימות פעילות)' : ''}`);
   return { task: d.jobId ?? d.id ?? null, when: time.text };
 }
 

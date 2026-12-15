@@ -1811,9 +1811,10 @@ test('scheduled tzintukim: once at a time or every week, as a task in the system
   assert.match(ask.when, /20:30/);
   assert.equal(made.length, 0);
   await assert.rejects(fns.run('list_tzintuk', { list: 'שיעורים', when: '2020-01-01 10:00', confirmed: true }), /כבר עבר/);
-  const r = await fns.run('list_tzintuk', { list: 'שיעורים', when, confirmed: true });
+  const r = await fns.run('list_tzintuk', { list: 'שיעורים', when, caller_id: '04-3132739', confirmed: true });
   assert.equal(r.scheduled, true);
   assert.deepEqual([made[0].taskType, made[0].typeList, made[0].toList, made[0].checkIsKodesh, made[0].hour, made[0].minute], ['RunTzintuk', 'tzl', 'שיעורים', '1', '20', '30']);
+  assert.equal(made[0].callerId, '043132739');
   assert.deepEqual((await fns.run('list_tzintuk', { action: 'scheduled' })).scheduled.map((t) => t.task), [7]);
   assert.equal((await fns.run('list_tzintuk', { action: 'cancel', task_id: 7 })).needs_confirmation, true);
   await assert.rejects(fns.run('list_tzintuk', { action: 'cancel', task_id: 8, confirmed: true }), /אין צינתוק מתוזמן/);
