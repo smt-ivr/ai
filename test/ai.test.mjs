@@ -1910,8 +1910,13 @@ test('forms: a registration extension made by the AI, a key in a file leading to
   assert.equal(r.created, true);
   assert.equal(made[0].path, 'ivr2:6/1/1');
   assert.equal(made[0].type, 'api');
-  const link = new URL(made[0].api_link);
-  assert.equal(link.pathname, '/ai/form');
+  // no query in the link (Yemot adds its own "?Api…"): the form and its secret go as api_add_N
+  assert.equal(made[0].api_link, 'https://x/ai/form');
+  assert.match(made[0].api_add_0, /^f=\d+$/);
+  assert.match(made[0].api_add_1, /^k=[0-9a-f]{24}$/);
+  const link = new URL(`https://x/ai/form?${made[0].api_add_0}&${made[0].api_add_1}`);
+  // an extension made before: the secret came with "?Api…" glued to it
+  assert.match(await (await handleForm(new Request('https://x'), env, { f: link.searchParams.get('f'), k: `${link.searchParams.get('k')}?ApiPhone=0529990000`, ApiPhone: '0529990000', ApiCallId: 'call0' })).text(), /^read=/);
   // the key in the message file
   assert.equal((await fns.run('file_key_action', { folder: '1', file: '012', key: '1', goto: '1/1' })).needs_confirmation, true);
   await assert.rejects(fns.run('file_key_action', { folder: '1', file: '099', key: '1', goto: '1/1', confirmed: true }), /אין קובץ 099/);

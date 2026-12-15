@@ -30,7 +30,13 @@ export function cleanQuestions(list) {
 }
 
 /** The ext.ini of a form's extension in the client's system. */
-const formIni = (link, title) => ({ type: 'api', api_link: link, api_hangup_send: 'no', title: clip(title, 40) });
+// the link goes without a query: Yemot adds its own "?Api…" to it, so the form and its secret go as api_add_N (as the AI line's key)
+export function formIni(link, title) {
+  const u = new URL(link);
+  const ini = { type: 'api', api_link: `${u.origin}${u.pathname}`, api_hangup_send: 'no', title: clip(title, 40) };
+  [...u.searchParams].forEach(([k, v], i) => { ini[`api_add_${i}`] = `${k}=${v}`; });
+  return ini;
+}
 
 /** Creates the form's extension in the system (Yemot's UpdateExtension; makes the folder when it is missing). */
 export async function makeFormExtension(token, folder, link, title, fetchImpl = fetch) {
@@ -119,6 +125,8 @@ const backTo = (form) => `go_to_folder=/${form.back || form.folder.split('/').sl
 
 export async function handleForm(request, env, params) {
   const p = params;
+  // an extension made before api_add: Yemot glued "?Api…" to the secret
+  for (const k of ['f', 'k']) if (p[k] && String(p[k]).includes('?')) p[k] = String(p[k]).split('?')[0];
   const form = await first(env, `SELECT * FROM ai_forms WHERE id = ?`, Number(p.f));
   if (!form || !p.k || p.k !== form.secret) return reply('id_list_message=t-השלוחה לא זמינה&go_to_folder=hangup');
   if (p.hangup === 'yes') return reply('');
