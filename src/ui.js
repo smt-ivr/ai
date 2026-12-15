@@ -946,6 +946,7 @@ async function openPhone(phone, pane) {
     sec('mail', '<label class="f">מיילים של הלקוח (מופרדים בפסיק)<input name="emails" dir="ltr" value="' + esc(p.emails || '') + '" placeholder="name@example.com"></label>' +
       '<p class="hint">מייל ל-<b dir="ltr">ai@' + esc(host) + '</b> מהכתובות האלה מקבל את אותן הגדרות של הלקוח. כל כתובת שייכת ללקוח אחד בלבד.</p>' +
       '<div class="section-t">' + ic('phone') + ' מערכות שהלקוח יכול לעבוד עליהן</div>' +
+      sw('can_forms', !!p.can_forms, 'מותר לבנות טפסים והרשמות', 'שלוחות הרשמה (למשל להסעה) ומקשים בקבצים שמובילים אליהן, במערכות שמאפשרות זאת. זו הרשאה מיוחדת') +
       (systems.length ? '<div class="grid2">' + systems.map((sy) => '<label class="switch"><input type="checkbox" name="sys" value="' + sy.id + '"' + ((p.system_ids || []).includes(sy.id) ? ' checked' : '') + '><div><b>' + esc(sy.name) + '</b></div></label>').join('') + '</div>'
         : '<p class="hint">עדיין לא חוברו מערכות (בלשונית "מערכות וטיוטות").</p>') +
       '<p class="hint">בשיחה או במייל הלקוח עובד על המערכות שסומנו: קודם נוצרת טיוטה, ורק אחרי אישור היא עולה לשלוחה. עם יותר ממערכת אחת, ה-AI שואל באיזו לטפל.</p>') +
@@ -979,7 +980,7 @@ async function openPhone(phone, pane) {
         instructions: f.get('instructions'), instr_mode: f.get('instr_mode'), topics: f.get('topics') || '',
         emails: f.get('emails') || '', system_ids: f.getAll('sys').map(Number),
         say_remaining: f.get('say_remaining') === '' ? null : f.get('say_remaining') === '1', allow_service: f.get('allow_service') === '' ? null : f.get('allow_service') === '1',
-        offer_cut: f.get('offer_cut') === '' ? null : f.get('offer_cut') === '1',
+        offer_cut: f.get('offer_cut') === '' ? null : f.get('offer_cut') === '1', can_forms: f.has('can_forms'),
       } });
       d.close(); toast('נשמר'); if (state.tab === 'phones') viewPhones().catch(fail);
     } catch (e) { $('#perr').textContent = e.message; toast(e.message, true); }
@@ -1552,6 +1553,7 @@ function openSystem(x) {
     '<label class="f">קובץ קיים באותו שם<select name="overwrite">' + OVERWRITE.map(([k, t]) => '<option value="' + k + '"' + ((r.overwrite || 'ask') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
     sw('systemMessages', r.systemMessages !== false, 'מותר להעלות הודעות מערכת', 'קבצי M, למשל M0000 (הפתיח של השלוחה)') +
     sw('tzintuk', r.tzintuk === true, 'מותר ללקוחות להוציא צינתוקים', 'לרשימות הצינתוקים של המערכת, רק אחרי שהלקוח אישר בשיחה') +
+    sw('forms', r.forms === true, 'מותר לבנות במערכת טפסים והרשמות', 'רק ללקוחות שיש להם את ההרשאה המיוחדת בכרטיס שלהם') +
     '</div><div class="section-t">' + ic('phone') + ' קו בתוך מערכת אחרת (לא חובה)</div><div class="grid2">' +
     '<label class="f">שלוחת הבסיס של הקו<input name="root" dir="ltr" placeholder="למשל 6" value="' + esc(r.root || '') + '"></label>' +
     '<label class="f">זיהוי יוצא לצינתוקים<input name="callerId" dir="ltr" inputmode="tel" placeholder="למשל 0775256592" value="' + esc(r.callerId || '') + '"></label>' +
@@ -1569,7 +1571,7 @@ function openSystem(x) {
     const btn = $('#ssave'); btn.disabled = true;
     try {
       await api(x ? 'systems/' + x.id : 'systems', { method: x ? 'PUT' : 'POST', body: { name: f.get('name'), token: f.get('token'),
-        rules: { allow: lines(f.get('allow')), deny: lines(f.get('deny')), overwrite: f.get('overwrite'), systemMessages: f.has('systemMessages'), tzintuk: f.has('tzintuk'), guide: f.get('guide'), root: f.get('root'), callerId: f.get('callerId'), lists: lines(f.get('lists')) } } });
+        rules: { allow: lines(f.get('allow')), deny: lines(f.get('deny')), overwrite: f.get('overwrite'), systemMessages: f.has('systemMessages'), tzintuk: f.has('tzintuk'), forms: f.has('forms'), guide: f.get('guide'), root: f.get('root'), callerId: f.get('callerId'), lists: lines(f.get('lists')) } } });
       d.close(); toast('נשמר'); viewSystems().catch(fail);
     } catch (e) { $('#serr').textContent = e.message; btn.disabled = false; }
   };

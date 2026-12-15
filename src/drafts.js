@@ -18,6 +18,7 @@ export function cleanRules(r = {}) {
     overwrite: ['ask', 'never', 'allow'].includes(r.overwrite) ? r.overwrite : DEFAULT_RULES.overwrite,
     systemMessages: typeof r.systemMessages === 'boolean' ? r.systemMessages : DEFAULT_RULES.systemMessages,
     tzintuk: r.tzintuk === true,
+    forms: r.forms === true, // clients may set up forms (registration extensions) and keys that lead to them
     guide: String(r.guide ?? '').trim().slice(0, 4000), // the system's own structure and habits, in the admin's words
     // a line that is an extension inside another system (same token): every path is under it
     root: /^[\w\-/]{0,100}$/.test(String(r.root ?? '').trim().replace(/^\/+|\/+$/g, '')) && !String(r.root ?? '').includes('..') ? String(r.root ?? '').trim().replace(/^\/+|\/+$/g, '') : '',

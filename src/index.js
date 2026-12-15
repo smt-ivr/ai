@@ -11,14 +11,17 @@ import { handleAdmin } from './admin.js';
 import { handleChat } from './chat.js';
 import { CHAT_PAGE } from './chatui.js';
 import { init } from './data.js';
-import { handleIvr } from './ivr.js';
+import { handleIvr, readParams } from './ivr.js';
+import { handleForm } from './forms.js';
 import { PAGE } from './ui.js';
 
 /** `sub` is the path after this project's prefix ('', '/', '/talk', '/api/login' …). */
 export async function handle(request, env, sub, ctx) {
   const url = new URL(request.url);
   if (sub === '') return Response.redirect(`${url.origin}${url.pathname}/${url.search}`, 301);
+  globalThis.__aiBase = `${url.origin}${url.pathname.slice(0, url.pathname.length - sub.length)}`; // links of forms
   if (sub === '/talk') return handleIvr(request, env, { ctx });
+  if (sub === '/form') { await init(env); return handleForm(request, env, await readParams(request)); }
   if (sub.startsWith('/api/')) {
     await init(env);
     return handleAdmin(request, env, sub.slice(5), { ctx });

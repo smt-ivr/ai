@@ -1170,7 +1170,7 @@ test('admin: clients with several systems, system rules, and drafts published or
   const s1 = (await req('POST', 'systems', { name: 'א', token: 'aaaa:pw1', rules: { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask' } })).data.id;
   const s2 = (await req('POST', 'systems', { name: 'ב', token: 'bbbb:pw1' })).data.id;
   const systems = (await req('GET', 'systems')).data;
-  assert.deepEqual(JSON.parse(systems.find((x) => x.id === s1).rules), { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask', systemMessages: true, tzintuk: false, guide: '', root: '', lists: [], callerId: '' });
+  assert.deepEqual(JSON.parse(systems.find((x) => x.id === s1).rules), { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask', systemMessages: true, tzintuk: false, forms: false, guide: '', root: '', lists: [], callerId: '' });
   assert.equal((await req('PUT', 'phones/0501112222', { name: 'משה', system_ids: [s1, s2], emails: 'moshe@example.com' })).status, 200);
   assert.equal((await req('PUT', 'phones/0501113333', { name: 'אחר', emails: 'Moshe@example.com' })).status, 400); // an e-mail of one client only
   assert.equal((await req('PUT', 'phones/0501113333', { name: 'אחר', system_ids: [999] })).status, 400);
@@ -1874,4 +1874,74 @@ test('a line inside another system: its paths are under its extension, its own l
   await assert.rejects(fns.run('list_tzintuk', { system: 'צפת', list: '1', confirmed: true }), /אין רשימה בשם 1/);
   await fns.run('list_tzintuk', { system: 'צפת', list: '6', confirmed: true });
   assert.deepEqual([rung[0].phones, rung[0].callerId], ['tzl:6', '0770000006']);
+});
+
+test('forms: a registration extension made by the AI, a key in a file leading to it, and a caller registering', async () => {
+  const { handleForm } = await import('../src/forms.js');
+  const { env } = await setup();
+  globalThis.__aiBase = 'https://x/ai';
+  const made = [], inis = { '6/1': 'type=playfile\ncontrol_play1=next' };
+  const f = async (url) => {
+    const u = new URL(url); const action = u.pathname.split('/').pop();
+    const path = (u.searchParams.get('path') || '').replace(/^\/+/, '');
+    if (action === 'GetIVR2Dir') {
+      if (path === '6/1') return new Response(JSON.stringify({ responseStatus: 'OK', extIni: { type: 'playfile' }, files: [{ name: '012.wav' }], messages: [] }));
+      if (path === '6/2') return new Response(JSON.stringify({ responseStatus: 'OK', extIni: { type: 'playfile' }, files: [{ name: '000.wav' }], messages: [] }));
+      return new Response(JSON.stringify({ responseStatus: 'ERROR', message: 'not found' }));
+    }
+    if (action === 'UpdateExtension') { made.push(Object.fromEntries(u.searchParams)); return new Response('{"responseStatus":"OK"}'); }
+    if (action === 'GetTextFile') { const w = u.searchParams.get('what').replace(/^ivr2:|\/ext\.ini$/g, ''); return new Response(JSON.stringify(inis[w] != null ? { responseStatus: 'OK', contents: inis[w] } : { responseStatus: 'ERROR' })); }
+    if (action === 'UploadTextFile') { inis[u.searchParams.get('what').replace(/^ivr2:|\/ext\.ini$/g, '')] = u.searchParams.get('contents'); return new Response('{"responseStatus":"OK"}'); }
+    return new Response('{"responseStatus":"OK"}');
+  };
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, rules, created_at, updated_at) VALUES ('צפת', 'same:pw', '', '', '{"root":"6","forms":true}', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, system_ids, created_at, updated_at) VALUES ('0501230000', 'לקוח', '1', 1, 1)`).run();
+  const { systemsFor } = await import('../src/files.js');
+  const fns = callFunctions(env, { cfg: { webSearch: false }, phone: '0501230000', callId: 'c1', systems: await systemsFor(env, { phone: '0501230000' }), fetchImpl: f });
+  const questions = [{ kind: 'record', prompt: 'אמרו את שמכם', label: 'שם' }, { kind: 'digits', prompt: 'כמה מקומות', label: 'מקומות', min: 1, max: 2 }];
+  await assert.rejects(fns.run('create_form', { folder: '1/1', title: 'הסעה', questions }), /אין לך הרשאה/); // a special permission
+  await env.DB.prepare(`UPDATE ai_phones SET can_forms = 1 WHERE phone = '0501230000'`).run();
+  await assert.rejects(fns.run('create_form', { folder: '2', title: 'הסעה', questions }), /בשימוש/); // 6/2 has files
+  const plan = await fns.run('create_form', { folder: '1/1', title: 'הרשמה להסעה', questions });
+  assert.equal(plan.needs_confirmation, true);
+  assert.equal(plan.folder, '/6/1/1');
+  assert.equal(made.length, 0);
+  const r = await fns.run('create_form', { folder: '1/1', title: 'הרשמה להסעה', questions, done: 'נרשמתם להסעה', confirmed: true });
+  assert.equal(r.created, true);
+  assert.equal(made[0].path, 'ivr2:6/1/1');
+  assert.equal(made[0].type, 'api');
+  const link = new URL(made[0].api_link);
+  assert.equal(link.pathname, '/ai/form');
+  // the key in the message file
+  assert.equal((await fns.run('file_key_action', { folder: '1', file: '012', key: '1', goto: '1/1' })).needs_confirmation, true);
+  await assert.rejects(fns.run('file_key_action', { folder: '1', file: '099', key: '1', goto: '1/1', confirmed: true }), /אין קובץ 099/);
+  await fns.run('file_key_action', { folder: '1', file: '012', key: '1', goto: '1/1', confirmed: true });
+  assert.equal(inis['6/1'], 'type=playfile\ncontrol_play1=next\nplayfile_012_control_play_1=go_to_folder\nplayfile_012_control_play_1_goto=/6/1/1');
+  // a caller registers
+  const call = async (extra) => (await handleForm(new Request('https://x'), env, { f: link.searchParams.get('f'), k: link.searchParams.get('k'), ApiPhone: '0529990000', ApiCallId: 'call1', ...extra })).text();
+  assert.match(await call({}), /^read=t-אמרו את שמכם.*=f0,no,record,\/6\/1\/1\/rec,call1_0,/);
+  assert.match(await call({ f0: '' }), /^read=t-כמה מקומות=f1,no,2,1,/);
+  assert.match(await call({ f0: '', f1: '3' }), /נרשמתם להסעה.*מספר אישור 1&go_to_folder=\/6\/1$/);
+  assert.match(await (await handleForm(new Request('https://x'), env, { f: link.searchParams.get('f'), k: link.searchParams.get('k'), ApiPhone: '0529990000', ApiCallId: 'call2' })).text(), /כבר נרשמתם מספר אישור 1/);
+  assert.match(await (await handleForm(new Request('https://x'), env, { f: link.searchParams.get('f'), k: 'wrong' })).text(), /לא זמינה/);
+  const e = await fns.run('form_entries', { form: r.form });
+  assert.equal(e.entries, 1);
+  assert.deepEqual(e.list[0].answers, { שם: '6/1/1/rec/call1_0', מקומות: '3' });
+  assert.equal((await fns.run('list_forms', {})).forms[0].entries, 1);
+});
+
+test('forms: opening and closing times in Israel time, and the list as a file', async () => {
+  const { israelTime, formState, entriesCsv } = await import('../src/forms.js');
+  assert.equal(israelTime('2026-12-16 20:30'), Date.UTC(2026, 11, 16, 18, 30) / 1000); // winter: +2
+  assert.equal(israelTime('2026-07-01 08:00'), Date.UTC(2026, 6, 1, 5, 0) / 1000); // summer: +3
+  assert.throws(() => israelTime('מחר'), /זמן לא תקין/);
+  const f = { active: 1, opens_at: 100, closes_at: 200, max_entries: 2 };
+  assert.match(formState(f, 0, 50).why, /תיפתח/);
+  assert.equal(formState(f, 1, 150).open, true);
+  assert.match(formState(f, 2, 150).why, /מלאה/);
+  assert.match(formState(f, 0, 250).why, /נסגרה/);
+  assert.match(formState({ ...f, active: 0 }, 0, 150).why, /סגורה/);
+  const csv = entriesCsv({ questions: JSON.stringify([{ label: 'מקומות' }]) }, [{ number: 1, phone: '0500000000', at: 1, answers: { 'מקומות': '2' } }]);
+  assert.ok(csv.startsWith('﻿"מספר אישור","טלפון","תאריך","מקומות"'));
+  assert.match(csv, /"1","0500000000",".*","2"$/);
 });

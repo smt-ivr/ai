@@ -476,6 +476,8 @@ const ROUTES = [
     phone, String(b.name ?? '').trim().slice(0, 80), status, optInt(b.max_q, 0, 99999, 'מספר השאלות'), per,
     optInt(b.per_call, 1, 100, 'מספר השאלות לשיחה'), String(b.instructions ?? '').trim().slice(0, 8000), b.instr_mode === 'replace' ? 'replace' : 'add',
     groupId, optInt(b.music_per_day, 0, 1000, 'מספר קטעי המוזיקה'), String(b.topics ?? '').trim().slice(0, 1000), tri(b.say_remaining), tri(b.allow_service), ids.join(', '), emails, tri(b.offer_cut), t, t);
+    // forms (registration extensions) cost: only for clients the admin allowed; kept when the page does not send it
+    if (typeof b.can_forms === 'boolean') await run(env, `UPDATE ai_phones SET can_forms = ? WHERE phone = ?`, b.can_forms ? 1 : 0, phone);
     return json({ ok: true });
   }],
   ['DELETE', /^phones\/([^/]+)$/, async (env, req, url, m) => { await run(env, `DELETE FROM ai_phones WHERE phone = ?`, phoneParam(m[1])); return json({ ok: true }); }],

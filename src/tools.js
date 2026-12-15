@@ -1,7 +1,7 @@
 // Admin actions by voice: a call from one of the admin phones (settings: adminPhones) gives the AI these
 // functions, so the admin can say "block 0501234567", "give 0501234567 twenty questions a day",
 // "close the line", "how many questions today" … Each action runs here, the same as in the admin page.
-import { cleanConfig, geminiKey } from './data.js';
+import { cleanConfig, geminiKey, listOf } from './data.js';
 import { describeAudio, readUrl, searchWeb, VOICES } from './gemini.js';
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
@@ -9,7 +9,8 @@ import { addMaterial, getMaterial, keepAudio, listMaterials } from './files.js';
 import { argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
-import { tzintukTime } from './tzintuk.js';
+import { tzintukTime, readExtIni, writeExtIni } from './tzintuk.js';
+import { addForm, cleanQuestions, entriesCsv, formEntries, formLink, formState, israelText, israelTime, KINDS, listForms, makeFormExtension } from './forms.js';
 import { aiExtension, askToRing, isRegistered, ringIfAsked, sendTzintuk, tzintukCaller, systemLists, listTzintuk, scheduleTzintuk, tzintukTasks, cancelTzintukTask } from './tzintuk.js';
 import { clientSystemIds } from './files.js';
 import { base64, remove } from './yemot.js';
@@ -216,6 +217,7 @@ export const FILE_NOTE = [
   'שיחה של כמה אנשים מהקלטה אחת: כשאדם הקליט לבד כמה תפקידים, הפעל describe_file, חלק את המשפטים לתפקידים לפי התוכן (שאלה ותשובה, מה שהמשתמש אמר), אמור למשתמש את החלוקה וקבל אישור, ואז audio_job עם parts: לכל משפט from-to והקול של התפקיד שלו (למשל deep לאחד, high לשני, child לשלישי). אפשר גם להקליט כל תפקיד בנפרד ולחבר עם sources.',
   'השלוחה חייבת להיות קיימת: אם audio_job אומר שהשלוחה לא קיימת, אל תנחש ואל תיצור לבד. שאל את המשתמש לאיזו שלוחה התכוון, ורק כשהוא אומר במפורש שרוצים שלוחה חדשה הפעל עם new_folder=true. מספר כמו "ארבע אחת" הוא 41.',
   'מספרי הקלטות, טיוטות וחומרים: השתמש רק במספר שמופיע ברשימות שקיבלת, לעולם אל תנחש מספר. להקלטה האחרונה של המתקשר אפשר take:last.',
+  'טפסים והרשמות (create_form, file_key_action, list_forms, form_entries): כשמבקשים "שיהיה אפשר להקיש 1 להרשמה" וכדומה, זה שני צעדים: (1) create_form בשלוחה חדשה ופנויה (שאל איזו, אל תמציא; למשל 1/1 בתוך שלוחת ההודעות), עם השאלות שהמשתמש רוצה (שם בהקלטה, כמה מקומות בהקשה …). (2) file_key_action בקובץ ההודעה: המקש מעביר לשלוחת הטופס. לכל צעד הצג את התוכנית וקבל אישור. את הקובץ עצמו (עם המשפט "להרשמה הקישו 1") מכינים כרגיל ב-audio_job. מי נרשם: form_entries, ובמייל form_entries עם email=true. סגירה, פתיחה, פתיחה וסגירה בשעה, מקסימום נרשמים: update_form (או opens / closes כבר בהקמה). זמנים כמו "מחר בשמונה" המר לתאריך מלא לפי התאריך של היום.',
   'אם חסר פרט הכרחי (לאן להעלות, איזה קובץ), שאל במקום לנחש. אחרי הביצוע אמור בדיוק לאן הועלה כל קובץ.',
 ].join('\n');
 
@@ -328,6 +330,32 @@ export const FILE_DECLARATIONS = [
     parameters: { type: 'OBJECT', properties: { id: { type: 'INTEGER' }, name: { type: 'STRING' }, note: { type: 'STRING' }, text: { type: 'STRING' }, delete: { type: 'BOOLEAN' } }, required: ['id'] },
   },
   { name: 'describe_file', description: 'מה נאמר בקובץ שמע: תמלול, סיכום, או תשובה לשאלה עליו.', parameters: { type: 'OBJECT', properties: { source: { type: 'STRING', description: 'המקור, כמו ב-audio_job (ext:3/000, take:5, lib:2 …)' }, request: { type: 'STRING', description: 'מה לבדוק (לא חובה; ריק = תמלול מלא)' }, system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' } }, required: ['source'] } },
+  {
+    name: 'create_form', description: 'הקמת שלוחת טופס במערכת של הלקוח (למשל הרשמה להסעה, בקשה, הצבעה): שלוחת API שמשמיעה שאלות לפי הסדר, שומרת את התשובות ונותנת מספר אישור. רק בשלוחה חדשה ופנויה, ורק אחרי אישור.',
+    parameters: { type: 'OBJECT', properties: {
+      folder: { type: 'STRING', description: 'שלוחה חדשה ופנויה לטופס, למשל 1/1' }, title: { type: 'STRING', description: 'שם הטופס, למשל הרשמה להסעה' },
+      intro: { type: 'STRING', description: 'משפט פתיחה (לא חובה)' },
+      questions: { type: 'ARRAY', description: 'השאלות לפי הסדר', items: { type: 'OBJECT', properties: {
+        kind: { type: 'STRING', enum: Object.keys(KINDS), description: 'digits מספר בהקשה, choice בחירה במקש, yesno כן או לא, record הקלטה (למשל שם), phone מספר טלפון' },
+        prompt: { type: 'STRING', description: 'מה יושמע' }, label: { type: 'STRING', description: 'שם קצר לשדה בדוח, למשל שם או מקומות' },
+        min: { type: 'INTEGER', description: 'ב-digits: מינימום ספרות' }, max: { type: 'INTEGER', description: 'ב-digits: מקסימום ספרות; ב-record: שניות' },
+        options: { type: 'ARRAY', description: 'ב-choice: האפשרויות', items: { type: 'OBJECT', properties: { key: { type: 'STRING', description: 'מקש 0-9' }, label: { type: 'STRING', description: 'השם שיושמע' } } } } }, required: ['kind', 'prompt'] } },
+      done: { type: 'STRING', description: 'מה יושמע בסוף (מספר האישור נאמר אחריו)' },
+      once_per_phone: { type: 'BOOLEAN', description: 'פעם אחת לכל טלפון (ברירת מחדל כן)' }, max_entries: { type: 'INTEGER', description: 'מקסימום נרשמים (לא חובה)' },
+      opens: { type: 'STRING', description: 'פתיחה בזמן מסוים: 2026-12-16 20:30 (שעון ישראל); ריק = מיד' }, closes: { type: 'STRING', description: 'סגירה בזמן מסוים: 2026-12-17 12:00 (לא חובה)' },
+      back: { type: 'STRING', description: 'לאן לחזור בסוף (ברירת מחדל: השלוחה שמעליה)' },
+      system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' }, confirmed: { type: 'BOOLEAN', description: 'רק אחרי אישור מפורש' } }, required: ['folder', 'title', 'questions'] },
+  },
+  {
+    name: 'file_key_action', description: 'מקש בזמן השמעת קובץ מסוים בשלוחת השמעת קבצים שמעביר לשלוחה אחרת (למשל להרשמה). רק בקובץ הזה; שאר הקבצים לא משתנים. רק אחרי אישור.',
+    parameters: { type: 'OBJECT', properties: { folder: { type: 'STRING', description: 'שלוחת השמעת הקבצים, למשל 1' }, file: { type: 'STRING', description: 'מספר הקובץ, למשל 012' }, key: { type: 'STRING', description: 'המקש, 0-9' }, goto: { type: 'STRING', description: 'לאן להעביר, למשל 1/1' }, remove: { type: 'BOOLEAN', description: 'לבטל את המקש בקובץ' }, system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' }, confirmed: { type: 'BOOLEAN', description: 'רק אחרי אישור מפורש' } }, required: ['folder', 'file', 'key'] },
+  },
+  { name: 'list_forms', description: 'הטפסים (שלוחות ההרשמה) במערכות של הלקוח, וכמה נרשמו בכל אחד.', parameters: { type: 'OBJECT', properties: {} } },
+  { name: 'form_entries', description: 'מי נרשם / ענה בטופס ומה ענה, או שליחת הרשימה במייל (קובץ שנפתח באקסל).', parameters: { type: 'OBJECT', properties: { form: { type: 'INTEGER', description: 'מספר הטופס' }, email: { type: 'BOOLEAN', description: 'לשלוח את הרשימה למייל של הלקוח' }, to: { type: 'STRING', description: 'למנהל בלבד: כתובת אחרת' } }, required: ['form'] } },
+  {
+    name: 'update_form', description: 'שינוי טופס: סגירה או פתיחה עכשיו, פתיחה וסגירה בשעה מסוימת, מקסימום נרשמים, נוסח הפתיחה או הסיום. רק אחרי אישור.',
+    parameters: { type: 'OBJECT', properties: { form: { type: 'INTEGER' }, open: { type: 'BOOLEAN', description: 'true לפתוח עכשיו, false לסגור עכשיו' }, opens: { type: 'STRING', description: 'פתיחה בזמן: 2026-12-16 20:30 (שעון ישראל); ריק = מיד' }, closes: { type: 'STRING', description: 'סגירה בזמן: 2026-12-17 12:00; ריק = בלי' }, max_entries: { type: 'INTEGER', description: 'מקסימום נרשמים; 0 = ללא הגבלה' }, done: { type: 'STRING' }, intro: { type: 'STRING' }, confirmed: { type: 'BOOLEAN' } }, required: ['form'] },
+  },
   { name: 'list_folder', description: 'רשימת הקבצים בשלוחה של המערכת.', parameters: { type: 'OBJECT', properties: { folder: { type: 'STRING', description: 'השלוחה, למשל 3 או 1/2. ריק = השלוחה הראשית' }, system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' } } } },
 ];
 
@@ -352,7 +380,7 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
     rounds: 8,
     async run(name, args) {
       // the tools that work on one system need to know which (publish/discard: the draft knows its system)
-      const sys = ['list_folder', 'check_target', 'audio_job', 'describe_file'].includes(name) ? pick(args.system) : null;
+      const sys = ['list_folder', 'check_target', 'audio_job', 'describe_file', 'create_form', 'file_key_action'].includes(name) ? pick(args.system) : null;
       if (sys) args = argsUnderRoot(sys, args); // a line inside another system: its paths are under its extension
       const ctx = { ...base, system: sys };
       if (name === 'list_folder') {
@@ -398,6 +426,96 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         const r = await tzTry(sys, `רשימה ${l.name} (${l.subscribers} רשומים)${args.caller_id ? ` מזיהוי ${args.caller_id}` : ' בלי זיהוי יוצא'}`, () => listTzintuk(sys.token, l.name, fetchImpl, args.caller_id));
         await sysLog(env, { system: sys, kind: 'tzintuk', detail: `רשימה ${l.name} (${l.subscribers} רשומים)`, via, who });
         return { sent: true, system: sys.name, list: l.name, subscribers: l.subscribers, calls: r.callsCount ?? undefined };
+      }
+      if (['create_form', 'file_key_action', 'update_form'].includes(name) && !admin && !(await first(env, `SELECT can_forms FROM ai_phones WHERE phone = ?`, phone || who))?.can_forms) {
+        throw new Error('אין לך הרשאה לבנות טפסים והרשמות. זו הרשאה מיוחדת שהמנהל נותן; אפשר לבקש ממנו (report_to_admin)');
+      }
+      if (name === 'create_form') {
+        const rules = rulesOfSystem(sys);
+        if (!rules.forms) throw new Error(`במערכת ${sys.name} לא מותר לבנות שלוחות הרשמה דרך העוזר. המנהל יכול לאפשר זאת בהגדרות המערכת`);
+        const folder = cleanFolder(args.folder);
+        if (!folder) throw new Error('צריך שלוחה לטופס (לא הראשית)');
+        const why = blockedBy(rules, folder, '000');
+        if (why && !/הודעות מערכת/.test(why)) throw new Error(why);
+        const questions = cleanQuestions(args.questions);
+        let info = null;
+        try { info = await folderInfo(sys.token, folder, fetchImpl); } catch { /* a new folder */ }
+        const ours = await first(env, `SELECT id FROM ai_forms WHERE system_id IN (SELECT id FROM ai_systems WHERE token = ?) AND folder = ? AND active = 1`, sys.token, folder);
+        if (info && !ours && (info.files.length || info.messages.length || (info.type && info.type !== 'api'))) throw new Error(`השלוחה ${folder} כבר קיימת ובשימוש (${info.typeName || 'עם קבצים'}). בחר שלוחה חדשה ופנויה, ושאל את המשתמש`);
+        if (ours) throw new Error(`בשלוחה ${folder} כבר יש טופס (${ours.id}). אפשר לראות אותו ב-list_forms`);
+        const opensAt = args.opens ? israelTime(args.opens) : null, closesAt = args.closes ? israelTime(args.closes) : null;
+        if (closesAt && closesAt <= nowSec()) throw new Error(`זמן הסגירה ${args.closes} כבר עבר`);
+        if (opensAt && closesAt && closesAt <= opensAt) throw new Error('זמן הסגירה לפני זמן הפתיחה');
+        const plan = { system: sys.name, folder: `/${folder}`, opens: israelText(opensAt) || 'מיד', closes: israelText(closesAt) || 'בלי זמן סגירה', title: args.title, intro: args.intro || undefined, questions: questions.map((q) => ({ ...q, kind: KINDS[q.kind] })), done: args.done || 'ההרשמה התקבלה, תודה', once_per_phone: args.once_per_phone !== false, max_entries: args.max_entries || undefined, new_extension: !info };
+        if (args.confirmed !== true) return { needs_confirmation: true, ...plan, note: 'אמור למשתמש את השלוחה, השאלות לפי הסדר ומה יישמע בסוף, ושאל אם להקים. הקם עם confirmed=true רק אחרי אישור מפורש' };
+        const form = await addForm(env, { system: sys, folder, title: args.title, intro: args.intro, questions, done: args.done, oncePerPhone: args.once_per_phone !== false, maxEntries: Number(args.max_entries) || null, opensAt, closesAt, back: args.back ? cleanFolder(argsUnderRoot(sys, { folder: args.back }).folder) : '', by: who });
+        try { await makeFormExtension(sys.token, folder, formLink(globalThis.__aiBase || 'https://smti.uk/ai', form), args.title, fetchImpl); }
+        catch (e) { await run(env, `DELETE FROM ai_forms WHERE id = ?`, form.id); throw e; }
+        await sysLog(env, { system: sys, kind: 'form', detail: `טופס ${form.id} בשלוחה /${folder}: ${form.title}`, via, who });
+        return { created: true, form: form.id, ...plan, note: 'השלוחה מוכנה. כדי שיגיעו אליה ממקש בקובץ, הפעל file_key_action (אחרי אישור). התשובות: form_entries' };
+      }
+      if (name === 'file_key_action') {
+        const rules = rulesOfSystem(sys);
+        if (!rules.forms) throw new Error(`במערכת ${sys.name} לא מותר לשנות הגדרות מקשים דרך העוזר. המנהל יכול לאפשר זאת בהגדרות המערכת`);
+        const folder = cleanFolder(args.folder);
+        const file = String(args.file ?? '').trim().replace(/\.\w+$/, '');
+        const key = String(args.key ?? '').trim();
+        if (!/^\d{1,4}$/.test(file)) throw new Error('צריך את מספר הקובץ, למשל 012');
+        if (!/^[0-9]$/.test(key)) throw new Error('מקש לא תקין: 0 עד 9');
+        const why = blockedBy(rules, folder, file);
+        if (why) throw new Error(why);
+        const info = await folderInfo(sys.token, folder, fetchImpl);
+        if (info.type !== 'playfile') throw new Error(`השלוחה /${folder} היא ${info.typeName || info.type || 'לא ידוע'}, לא שלוחת השמעת קבצים: מקש בקובץ עובד רק בהשמעת קבצים`);
+        if (!info.files.some((f) => f.base === file)) throw new Error(`אין קובץ ${file} בשלוחה /${folder}. יש: ${info.files.slice(0, 20).map((f) => f.base).join(', ')}`);
+        const remove = args.remove === true;
+        const goto = remove ? '' : cleanFolder(args.goto);
+        if (!remove && !goto) throw new Error('לאן המקש מעביר? (goto)');
+        const ini = (await readExtIni(sys.token, folder, fetchImpl)) ?? '';
+        const keyA = `playfile_${file}_control_play_${key}`;
+        const kept = ini.split(/\r?\n/).filter((l) => !l.startsWith(`${keyA}=`) && !l.startsWith(`${keyA}_goto=`));
+        const added = remove ? [] : [`${keyA}=go_to_folder`, `${keyA}_goto=/${goto}`];
+        const what = remove ? `ביטול מקש ${key} בקובץ ${file}` : `בקובץ ${file}: מקש ${key} מעביר לשלוחה /${goto}`;
+        if (args.confirmed !== true) return { needs_confirmation: true, system: sys.name, folder: `/${folder}`, change: what, lines: added, note: 'אמור את השינוי ושאל אם לבצע. בצע עם confirmed=true רק אחרי אישור מפורש. בשאר הקבצים בשלוחה המקש נשאר כמו שהיה' };
+        await writeExtIni(sys.token, folder, [...kept.filter((l, n) => l || n < kept.length - 1), ...added].join('\n'), fetchImpl);
+        await sysLog(env, { system: sys, kind: 'keys', detail: `/${folder}: ${what}`, via, who });
+        return { done: true, system: sys.name, folder: `/${folder}`, change: what, note: 'שים לב: ההגדרה לפי מספר הקובץ; אם הקובץ יקבל מספר אחר, צריך להגדיר מחדש' };
+      }
+      if (name === 'update_form') {
+        const f = (await listForms(env, systems.map((s) => s.id))).find((x) => x.id === Number(args.form));
+        if (!f) throw new Error(`אין טופס ${args.form}`);
+        const set = {}, said = [];
+        if (typeof args.open === 'boolean') { set.active = args.open ? 1 : 0; said.push(args.open ? 'נפתח' : 'נסגר'); }
+        if (args.opens !== undefined) { set.opens_at = args.opens ? israelTime(args.opens) : null; said.push(`נפתח ב-${israelText(set.opens_at) || 'מיד'}`); }
+        if (args.closes !== undefined) { set.closes_at = args.closes ? israelTime(args.closes) : null; said.push(`נסגר ב-${israelText(set.closes_at) || 'בלי זמן'}`); }
+        if (args.max_entries !== undefined) { set.max_entries = Number(args.max_entries) || null; said.push(`מקסימום ${set.max_entries || 'ללא הגבלה'}`); }
+        if (args.done != null) { set.done = String(args.done).slice(0, 400); said.push('נוסח הסיום'); }
+        if (args.intro != null) { set.intro = String(args.intro).slice(0, 600); said.push('משפט הפתיחה'); }
+        if (!said.length) throw new Error('לא נאמר מה לשנות');
+        if (args.confirmed !== true) return { needs_confirmation: true, form: f.id, title: f.title, change: said.join(', '), note: 'אמור את השינוי ושאל אם לבצע; בצע עם confirmed=true רק אחרי אישור' };
+        await run(env, `UPDATE ai_forms SET ${Object.keys(set).map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, ...Object.values(set), nowSec(), f.id);
+        return { done: true, form: f.id, title: f.title, change: said.join(', ') };
+      }
+      if (name === 'list_forms' || name === 'form_entries') {
+        const ids = systems.map((s) => s.id);
+        const forms = await listForms(env, ids);
+        const sysName = (id) => (systems.find((s) => s.id === id) || {}).name;
+        if (name === 'list_forms') return { forms: forms.map((f) => ({ form: f.id, system: sysName(f.system_id), folder: `/${f.folder}`, title: f.title, state: formState(f, f.entries).why || 'פתוח להרשמה', entries: f.entries, max_entries: f.max_entries || undefined, opens: israelText(f.opens_at) || undefined, closes: israelText(f.closes_at) || undefined })) };
+        const f = forms.find((x) => x.id === Number(args.form));
+        if (!f) throw new Error(`אין טופס ${args.form}. יש: ${forms.map((x) => `${x.id} (${x.title})`).join(', ') || 'אין'}`);
+        const full = await first(env, `SELECT * FROM ai_forms WHERE id = ?`, f.id);
+        const rows = await formEntries(env, full);
+        if (args.email === true) {
+          // the list by mail, as a file that opens in Excel: to the client's own addresses (the admin: any address)
+          const mine = listOf((await first(env, `SELECT emails FROM ai_phones WHERE phone = ?`, phone || who))?.emails);
+          const to = admin && args.to ? [String(args.to).trim()] : mine;
+          if (!to.length || !to.every((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))) throw new Error('אין כתובת מייל בכרטיס של הלקוח. המנהל יכול להוסיף אותה');
+          const csv = entriesCsv(full, rows);
+          const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(csv)));
+          const st = formState(full, rows.length).why || 'פתוח להרשמה';
+          for (const addr of to) await sendMail(env, { to: addr, subject: `${f.title}: ${rows.length} נרשמים`, html: cardHtml(f.title, [['נרשמים', String(rows.length)], ['מצב', st], ['שלוחה', `/${f.folder}`]], 'מצורפת רשימת הנרשמים (נפתחת באקסל).'), text: `${f.title}: ${rows.length} נרשמים. מצורפת הרשימה.`, attachments: [{ filename: `form-${f.id}.csv`, content: b64 }] });
+          return { sent_to: to.map((x) => x.replace(/^(.).*(@.*)$/, '$1…$2')), entries: rows.length };
+        }
+        return { form: f.id, title: f.title, state: formState(full, rows.length).why || 'פתוח להרשמה', entries: rows.length, list: rows.slice(-60).map((r) => ({ ...r, at: hhmmOf(r.at) })), note: rows.length > 60 ? 'מוצגים 60 האחרונים' : undefined };
       }
       if (name === 'list_materials') {
         const rows = await listMaterials(env, phone || who, { q: args.q });

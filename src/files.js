@@ -76,6 +76,7 @@ export function argsUnderRoot(sys, args = {}) {
   if (!root) return args;
   const a = { ...args };
   if (a.folder != null) a.folder = underRoot(sys, a.folder);
+  if (a.goto != null && String(a.goto).trim()) a.goto = underRoot(sys, a.goto);
   if (a.path != null) a.path = extUnderRoot(sys, `ext:${a.path}`).slice(4);
   if (a.source != null) a.source = extUnderRoot(sys, a.source);
   if (Array.isArray(a.sources)) a.sources = a.sources.map((x) => extUnderRoot(sys, x));
