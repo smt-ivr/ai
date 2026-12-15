@@ -6,7 +6,7 @@ import { describeAudio, readUrl, searchWeb, VOICES } from './gemini.js';
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
 import { addMaterial, getMaterial, keepAudio, listMaterials } from './files.js';
-import { checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
+import { argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
 import { tzintukTime } from './tzintuk.js';
@@ -353,6 +353,7 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
     async run(name, args) {
       // the tools that work on one system need to know which (publish/discard: the draft knows its system)
       const sys = ['list_folder', 'check_target', 'audio_job', 'describe_file'].includes(name) ? pick(args.system) : null;
+      if (sys) args = argsUnderRoot(sys, args); // a line inside another system: its paths are under its extension
       const ctx = { ...base, system: sys };
       if (name === 'list_folder') {
         const info = await folderInfo(sys.token, cleanFolder(args.folder), fetchImpl);
@@ -373,7 +374,9 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
           try { return await fn(); } catch (e) { await sysLog(env, { system: sys, kind: 'tzfail', detail: `${what}: ${String(e?.message || e).replace(/ הזיהוי היוצא[\s\S]*$/, '')}`, via, who }); throw e; }
         };
         const sys = pick(args.system);
-        if (!rulesOfSystem(sys).tzintuk) throw new Error(`במערכת ${sys.name} לא מותר להוציא צינתוקים דרך העוזר. המנהל יכול לאפשר זאת בהגדרות המערכת`);
+        const own = rulesOfSystem(sys);
+        if (!args.caller_id && own.callerId) args = { ...args, caller_id: own.callerId };
+        if (!own.tzintuk) throw new Error(`במערכת ${sys.name} לא מותר להוציא צינתוקים דרך העוזר. המנהל יכול לאפשר זאת בהגדרות המערכת`);
         if (args.action === 'scheduled') { const tasks = await tzintukTasks(sys.token, fetchImpl); return { system: sys.name, scheduled: tasks, note: tasks.length ? 'אמור מתי כל צינתוק יצא ולאיזו רשימה' : 'אין צינתוקים מתוזמנים' }; }
         if (args.action === 'cancel') {
           if (args.confirmed !== true) return { needs_confirmation: true, task: args.task_id, note: 'אמור איזה צינתוק מתוזמן יבוטל, ובטל (confirmed=true) רק אחרי אישור מפורש' };
@@ -381,7 +384,7 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
           await sysLog(env, { system: sys, kind: 'tzintuk', detail: `ביטול צינתוק מתוזמן ${args.task_id}`, via, who });
           return { ...r, system: sys.name };
         }
-        const lists = await systemLists(sys.token, fetchImpl);
+        const lists = (await systemLists(sys.token, fetchImpl)).filter((x) => !own.lists.length || own.lists.includes(x.name));
         if (!args.list) return { system: sys.name, lists, note: lists.length ? 'אמור את הרשימות וכמה רשומים בכל אחת, ושאל לאיזו לשלוח' : 'אין במערכת רשימות צינתוקים' };
         const l = lists.find((x) => x.name === String(args.list).trim());
         if (!l) throw new Error(`אין רשימה בשם ${args.list}. יש: ${lists.map((x) => x.name).join(', ')}`);
@@ -414,6 +417,7 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
           return { saved: `lib:${await addMaterial(env, { phone: phone || who, kind: 'audio', name: label, note: args.note, path: row.path, origin: 'call', ref })}` };
         }
         const sys = /^(ext|attachment):/i.test(ref) ? pick(args.system) : systems[0] || null;
+        if (sys && /^ext:/i.test(ref)) args = { ...args, source: argsUnderRoot(sys, { source: ref }).source };
         const audio = await audioOf(env, { ...ctx, system: sys }, ref);
         const id = await keepAudio(env, ctx, audio, { name: label, note: args.note || `נשמר מ-${ref}`, origin: via });
         if (!id) throw new Error('אין לשלוחת ה-AI טוקן של ימות המשיח, ולכן אי אפשר לשמור קבצים');
@@ -573,9 +577,20 @@ const BROWSE_DECLARATION = {
 
 /** Each system's structure and habits, as the admin wrote them: the AI works by them and asks about them. */
 function guides(systems) {
+  const lines = systems.filter((s) => rulesOfSystem(s).root).map((s) => {
+    const r = rulesOfSystem(s);
+    const parent = systems.find((p) => p !== s && p.token === s.token && !rulesOfSystem(p).root);
+    return `המערכת "${s.name}" היא קו נפרד שנמצא בשלוחה ${r.root}${parent ? ` של המערכת "${parent.name}"` : ' של מערכת אחרת'}. כשעובדים עליה, כתוב את השלוחות כמו שהמשתמש אומר אותן, ביחס לקו (שלוחה 1 של הקו היא ${r.root}/1 בפועל, והראשית של הקו היא ${r.root}); הכלים מוסיפים את ${r.root} בעצמם, ובתוצאות תראה את הנתיב המלא. אין לה גישה לשום דבר מחוץ לשלוחה ${r.root}.${r.lists.length ? ` רשימות הצינתוקים שלה: ${r.lists.join(', ')}.` : ''}${r.callerId ? ` הצינתוקים שלה יוצאים מהזיהוי ${r.callerId}.` : ''}${parent ? ` כשהמשתמש מדבר על "${s.name}", עבוד על "${s.name}" ולא על "${parent.name}". אם לא ברור על איזה קו מדובר, שאל.` : ''}`;
+  });
+  for (const p of systems.filter((x) => !rulesOfSystem(x).root)) {
+    const kids = systems.filter((s) => s.token === p.token && rulesOfSystem(s).root);
+    if (kids.length) lines.push(`במערכת "${p.name}": ${kids.map((k) => `שלוחה ${rulesOfSystem(k).root} היא הקו "${k.name}"`).join(', ')}. עבודה על הקו הזה עושים דרך המערכת שלו, לא דרך "${p.name}".`);
+  }
   const g = systems.map((s) => [s.name, rulesOfSystem(s).guide]).filter(([, t]) => t);
+  if (!g.length && !lines.length) return '';
+  if (!g.length) return `\n\n${lines.join('\n')}`;
   if (!g.length) return '';
-  return `\n\nהמבנה וההרגלים של המערכות (מהמנהל; זה הרקע של כל עבודה במערכת):\n${g.map(([n, t]) => `--- ${n} ---\n${t}`).join('\n')}\n` +
+  return `${lines.length ? `\n\n${lines.join('\n')}` : ''}\n\nהמבנה וההרגלים של המערכות (מהמנהל; זה הרקע של כל עבודה במערכת):\n${g.map(([n, t]) => `--- ${n} ---\n${t}`).join('\n')}\n` +
     'לפני כל העלאה, צינתוק או שינוי במערכת שיש לה הנחיות כאלה, בדוק מה ההנחיות אומרות על סוג הדבר הזה (למשל הודעה לכולם). אם הן אומרות שצריך עוד צעדים (להעלות גם לשלוחה נוספת, לשלוח צינתוק לרשימות), אמור למשתמש את כל הצעדים ושאל אם לבצע את כולם, או רק חלק. אם לא ברור מאיזה סוג הדבר, שאל. אל תבצע צעד נוסף בלי אישור, ואחרי הביצוע אמור מה נעשה בכל צעד. לכמה שלוחות: audio_job אחד, ואז אותו מקור (draft:<מספר>) לכל שלוחה נוספת.';
 }
 
@@ -594,7 +609,7 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
     if (t === 'ext') {
       sys = systems.length === 1 && !args.system ? systems[0] : systems.find((x) => args.system && x.name.toLowerCase().includes(String(args.system).toLowerCase()));
       if (!sys) throw new Error(systems.length ? `יש כמה מערכות (${systems.map((x) => x.name).join(', ')}). שלח את המערכת בשדה system` : 'אין מערכת משויכת');
-      ref = `ext:${args.path}`;
+      ref = argsUnderRoot(sys, { source: `ext:${args.path}` }).source;
     } else if (['music', 'take', 'draft', 'recording'].includes(t)) ref = `${t}:${Number(args.id)}`;
     else throw new Error('סוג קובץ לא מוכר');
     const a = await audioOf(env, { admin, phone, who: whoKey, system: sys, fetchImpl }, ref);
@@ -716,6 +731,7 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
         const sys = systems.length === 1 && !args.system ? systems[0] : systems.find((x) => x.name.toLowerCase().includes(String(args.system || '').toLowerCase()) && args.system);
         if (!sys) throw new Error(`יש כמה מערכות (${systems.map((x) => x.name).join(', ')}). שאל מאיזו מערכת להשמיע, ושלח אותה בשדה system`);
         if (state.play.length >= MAX_PLAY) throw new Error(`אפשר להשמיע עד ${MAX_PLAY} קבצים בתשובה אחת`);
+        args = argsUnderRoot(sys, args);
         const own = await yemotToken(env);
         const path = await playableFile(env, { system: sys, path: args.path, callId, index: own && own === sys.token ? 0 : state.copies, fetchImpl });
         if (!(own && own === sys.token)) state.copies++;

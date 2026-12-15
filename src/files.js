@@ -48,6 +48,42 @@ export const systemFor = async (env, who) => (await systemsFor(env, who))[0] || 
 
 // ------------------------------------------------------------------ Yemot folders
 /** "3", "/1/2/", "ext 1/2" -> "1/2" (letters, digits, - and _). */
+/**
+ * A folder of a line that is an extension inside another system: "1" is "6/1" when the line is extension 6.
+ * A path that already starts with the root is kept (the AI saw it so in a result). Without a root: as is.
+ */
+export function underRoot(sys, raw) {
+  const f = cleanFolder(raw);
+  let root = '';
+  try { root = cleanFolder(JSON.parse(sys?.rules || '{}').root || ''); } catch { /* no rules */ }
+  if (!root) return f;
+  if (f === root || f.startsWith(`${root}/`)) return f;
+  return f ? `${root}/${f}` : root;
+}
+/** ext:<path> in the line's own numbering -> the real path in the system. Other sources: as they are. */
+export function extUnderRoot(sys, ref) {
+  const m = /^ext:(.*)$/is.exec(String(ref ?? '').trim());
+  if (!m) return ref;
+  const p = m[1].replace(/^ivr2:/, '').replace(/^\/+/, '');
+  const i = p.lastIndexOf('/');
+  const folder = underRoot(sys, i < 0 ? '' : p.slice(0, i));
+  return `ext:${folder ? `${folder}/` : ''}${p.slice(i + 1)}`;
+}
+/** Every path in a request, moved under the line's root. */
+export function argsUnderRoot(sys, args = {}) {
+  let root = '';
+  try { root = JSON.parse(sys?.rules || '{}').root || ''; } catch { /* no rules */ }
+  if (!root) return args;
+  const a = { ...args };
+  if (a.folder != null) a.folder = underRoot(sys, a.folder);
+  if (a.path != null) a.path = extUnderRoot(sys, `ext:${a.path}`).slice(4);
+  if (a.source != null) a.source = extUnderRoot(sys, a.source);
+  if (Array.isArray(a.sources)) a.sources = a.sources.map((x) => extUnderRoot(sys, x));
+  if (a.music?.source) a.music = { ...a.music, source: extUnderRoot(sys, a.music.source) };
+  for (const k of ['insert', 'replace']) if (Array.isArray(a[k])) a[k] = a[k].map((x) => (x?.source ? { ...x, source: extUnderRoot(sys, x.source) } : x));
+  return a;
+}
+
 export function cleanFolder(raw) {
   const f = String(raw ?? '').trim().replace(/^ivr2:/, '').replace(/^(ראשית|השלוחה הראשית|main|root)$/i, '').replace(/^\/+|\/+$/g, '');
   if (f === '') return '';

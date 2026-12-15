@@ -19,6 +19,10 @@ export function cleanRules(r = {}) {
     systemMessages: typeof r.systemMessages === 'boolean' ? r.systemMessages : DEFAULT_RULES.systemMessages,
     tzintuk: r.tzintuk === true,
     guide: String(r.guide ?? '').trim().slice(0, 4000), // the system's own structure and habits, in the admin's words
+    // a line that is an extension inside another system (same token): every path is under it
+    root: /^[\w\-/]{0,100}$/.test(String(r.root ?? '').trim().replace(/^\/+|\/+$/g, '')) && !String(r.root ?? '').includes('..') ? String(r.root ?? '').trim().replace(/^\/+|\/+$/g, '') : '',
+    lists: list(r.lists), // the tzintuk lists of this line (empty = all of the system's)
+    callerId: String(r.callerId ?? '').replace(/[^\d]/g, '').slice(0, 15), // the caller id of its tzintukim
   };
 }
 export function rulesOfSystem(system) {

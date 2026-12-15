@@ -1170,7 +1170,7 @@ test('admin: clients with several systems, system rules, and drafts published or
   const s1 = (await req('POST', 'systems', { name: 'א', token: 'aaaa:pw1', rules: { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask' } })).data.id;
   const s2 = (await req('POST', 'systems', { name: 'ב', token: 'bbbb:pw1' })).data.id;
   const systems = (await req('GET', 'systems')).data;
-  assert.deepEqual(JSON.parse(systems.find((x) => x.id === s1).rules), { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask', systemMessages: true, tzintuk: false, guide: '' });
+  assert.deepEqual(JSON.parse(systems.find((x) => x.id === s1).rules), { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask', systemMessages: true, tzintuk: false, guide: '', root: '', lists: [], callerId: '' });
   assert.equal((await req('PUT', 'phones/0501112222', { name: 'משה', system_ids: [s1, s2], emails: 'moshe@example.com' })).status, 200);
   assert.equal((await req('PUT', 'phones/0501113333', { name: 'אחר', emails: 'Moshe@example.com' })).status, 400); // an e-mail of one client only
   assert.equal((await req('PUT', 'phones/0501113333', { name: 'אחר', system_ids: [999] })).status, 400);
@@ -1840,4 +1840,38 @@ test('system guide: the admin writes how a system works, the AI gets it and is t
   assert.ok(fns.note.includes(guide));
   assert.match(fns.note, /שאל אם לבצע את כולם/);
   assert.ok(!fns.declarations.some((d) => d.name === 'set_system_guide')); // a client cannot change it
+});
+
+test('a line inside another system: its paths are under its extension, its own lists and caller id', async () => {
+  const { underRoot, extUnderRoot } = await import('../src/files.js');
+  const line = { rules: JSON.stringify({ root: '6' }) };
+  assert.equal(underRoot(line, '1'), '6/1');
+  assert.equal(underRoot(line, '/'), '6');
+  assert.equal(underRoot(line, '6/1'), '6/1');
+  assert.equal(underRoot({ rules: '{}' }, '1'), '1');
+  assert.equal(extUnderRoot(line, 'ext:1/000'), 'ext:6/1/000');
+  assert.equal(extUnderRoot(line, 'take:3'), 'take:3');
+  const { env } = await setup();
+  const seen = [], rung = [];
+  const f = async (url) => {
+    const u = new URL(url); const action = u.pathname.split('/').pop();
+    if (action === 'GetIVR2Dir') { seen.push(u.searchParams.get('path')); return new Response(JSON.stringify({ responseStatus: 'OK', files: [], messages: [] })); }
+    if (action === 'TzintukimListManagement') return new Response(JSON.stringify({ responseStatus: 'OK', lists: [{ listName: '1', subscribers: 48 }, { listName: '6', subscribers: 9 }] }));
+    if (action === 'RunTzintuk') { rung.push(Object.fromEntries(u.searchParams)); return new Response('{"responseStatus":"OK"}'); }
+    return new Response('{"responseStatus":"OK"}');
+  };
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, rules, created_at, updated_at) VALUES ('היכל', 'same:pw', '', '', '{"tzintuk":true}', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, rules, created_at, updated_at) VALUES ('צפת', 'same:pw', '', '', '{"tzintuk":true,"root":"6","lists":["6"],"callerId":"0770000006"}', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, system_ids, created_at, updated_at) VALUES ('0501230000', 'לקוח', '1,2', 1, 1)`).run();
+  const { systemsFor } = await import('../src/files.js');
+  const fns = callFunctions(env, { cfg: { webSearch: false }, phone: '0501230000', callId: 'c1', systems: await systemsFor(env, { phone: '0501230000' }), fetchImpl: f });
+  assert.match(fns.note, /"צפת" היא קו נפרד שנמצא בשלוחה 6 של המערכת "היכל"/);
+  assert.match(fns.note, /במערכת "היכל": שלוחה 6 היא הקו "צפת"/);
+  await fns.run('list_folder', { folder: '1', system: 'צפת' });
+  await fns.run('list_folder', { folder: '1', system: 'היכל' });
+  assert.deepEqual(seen, ['6/1', '1']);
+  assert.deepEqual((await fns.run('list_tzintuk', { system: 'צפת' })).lists.map((x) => x.name), ['6']);
+  await assert.rejects(fns.run('list_tzintuk', { system: 'צפת', list: '1', confirmed: true }), /אין רשימה בשם 1/);
+  await fns.run('list_tzintuk', { system: 'צפת', list: '6', confirmed: true });
+  assert.deepEqual([rung[0].phones, rung[0].callerId], ['tzl:6', '0770000006']);
 });
