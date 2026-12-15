@@ -1552,7 +1552,10 @@ function openSystem(x) {
     '<label class="f">קובץ קיים באותו שם<select name="overwrite">' + OVERWRITE.map(([k, t]) => '<option value="' + k + '"' + ((r.overwrite || 'ask') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
     sw('systemMessages', r.systemMessages !== false, 'מותר להעלות הודעות מערכת', 'קבצי M, למשל M0000 (הפתיח של השלוחה)') +
     sw('tzintuk', r.tzintuk === true, 'מותר ללקוחות להוציא צינתוקים', 'לרשימות הצינתוקים של המערכת, רק אחרי שהלקוח אישר בשיחה') +
-    '</div><p class="hint"><span dir="ltr">/</span> היא השלוחה הראשית. <span dir="ltr">*</span> פירושו כל דבר: <span dir="ltr">4/*</span> הוא כל השלוחות שבתוך 4, ו-<span dir="ltr">*/M1000</span> הוא M1000 בכל שלוחה. כלל חסימה הוא סופי: לא עוקפים אותו גם כשמבקשים.</p>' +
+    '</div><div class="section-t">' + ic('info') + ' הנחיות ומבנה המערכת</div>' +
+    '<label class="f">מה ה-AI צריך לדעת על המערכת הזו, ומה עושים בה בכל סוג עבודה<textarea name="guide" rows="6" maxlength="4000" placeholder="למשל:\nשלוחה 1/1 היא הודעות לגברים, 1/2 הודעות לנשים.\nהודעה לכולם: להעלות גם ל-1/1 וגם ל-1/2, ואז צינתוק לרשימה 1 ולרשימה 3.\nשיעור יומי: רק לשלוחה 4, וצינתוק לרשימה 4.">' + esc(r.guide || '') + '</textarea></label>' +
+    '<p class="hint">לפני כל עבודה במערכת ה-AI בודק את ההנחיות. אם הן דורשות עוד צעדים (עוד שלוחה, צינתוק), הוא אומר אותם ושואל לפני שמבצע.</p>' +
+    '<p class="hint"><span dir="ltr">/</span> היא השלוחה הראשית. <span dir="ltr">*</span> פירושו כל דבר: <span dir="ltr">4/*</span> הוא כל השלוחות שבתוך 4, ו-<span dir="ltr">*/M1000</span> הוא M1000 בכל שלוחה. כלל חסימה הוא סופי: לא עוקפים אותו גם כשמבקשים.</p>' +
     '<p class="hint">הטוקן נבדק מול ימות המשיח לפני השמירה.</p><p class="err" id="serr"></p></form>',
     '<button class="btn primary" id="ssave">' + ic('check') + ' שמירה ובדיקה</button>' + (x ? '<button class="btn danger" id="sdel">' + ic('trash') + ' ניתוק המערכת</button>' : ''));
   $('#stokShow').onclick = () => { const i = $('#stok'), show = i.type === 'password'; i.type = show ? 'text' : 'password'; $('#stokShow').textContent = show ? 'הסתרה' : 'הצגה'; };
@@ -1561,7 +1564,7 @@ function openSystem(x) {
     const btn = $('#ssave'); btn.disabled = true;
     try {
       await api(x ? 'systems/' + x.id : 'systems', { method: x ? 'PUT' : 'POST', body: { name: f.get('name'), token: f.get('token'),
-        rules: { allow: lines(f.get('allow')), deny: lines(f.get('deny')), overwrite: f.get('overwrite'), systemMessages: f.has('systemMessages'), tzintuk: f.has('tzintuk') } } });
+        rules: { allow: lines(f.get('allow')), deny: lines(f.get('deny')), overwrite: f.get('overwrite'), systemMessages: f.has('systemMessages'), tzintuk: f.has('tzintuk'), guide: f.get('guide') } } });
       d.close(); toast('נשמר'); viewSystems().catch(fail);
     } catch (e) { $('#serr').textContent = e.message; btn.disabled = false; }
   };

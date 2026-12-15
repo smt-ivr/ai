@@ -18,6 +18,7 @@ export function cleanRules(r = {}) {
     overwrite: ['ask', 'never', 'allow'].includes(r.overwrite) ? r.overwrite : DEFAULT_RULES.overwrite,
     systemMessages: typeof r.systemMessages === 'boolean' ? r.systemMessages : DEFAULT_RULES.systemMessages,
     tzintuk: r.tzintuk === true,
+    guide: String(r.guide ?? '').trim().slice(0, 4000), // the system's own structure and habits, in the admin's words
   };
 }
 export function rulesOfSystem(system) {

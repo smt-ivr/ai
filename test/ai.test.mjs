@@ -1170,7 +1170,7 @@ test('admin: clients with several systems, system rules, and drafts published or
   const s1 = (await req('POST', 'systems', { name: 'א', token: 'aaaa:pw1', rules: { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask' } })).data.id;
   const s2 = (await req('POST', 'systems', { name: 'ב', token: 'bbbb:pw1' })).data.id;
   const systems = (await req('GET', 'systems')).data;
-  assert.deepEqual(JSON.parse(systems.find((x) => x.id === s1).rules), { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask', systemMessages: true, tzintuk: false });
+  assert.deepEqual(JSON.parse(systems.find((x) => x.id === s1).rules), { allow: ['/', '3'], deny: ['/M1000'], overwrite: 'ask', systemMessages: true, tzintuk: false, guide: '' });
   assert.equal((await req('PUT', 'phones/0501112222', { name: 'משה', system_ids: [s1, s2], emails: 'moshe@example.com' })).status, 200);
   assert.equal((await req('PUT', 'phones/0501113333', { name: 'אחר', emails: 'Moshe@example.com' })).status, 400); // an e-mail of one client only
   assert.equal((await req('PUT', 'phones/0501113333', { name: 'אחר', system_ids: [999] })).status, 400);
@@ -1819,4 +1819,19 @@ test('scheduled tzintukim: once at a time or every week, as a task in the system
   await assert.rejects(fns.run('list_tzintuk', { action: 'cancel', task_id: 8, confirmed: true }), /אין צינתוק מתוזמן/);
   assert.equal((await fns.run('list_tzintuk', { action: 'cancel', task_id: 7, confirmed: true })).cancelled, 7);
   assert.deepEqual(deleted, ['7']);
+});
+
+test('system guide: the admin writes how a system works, the AI gets it and is told to ask about the extra steps', async () => {
+  const { env } = await setup();
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, rules, created_at, updated_at) VALUES ('היכל', 'sys:pw', '', '', '{}', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, system_ids, created_at, updated_at) VALUES ('0501230000', 'לקוח', '1', 1, 1)`).run();
+  const adm = callFunctions(env, { cfg: { webSearch: false }, admin: true, phone: '0500000001', callId: 'c2' });
+  const guide = 'הודעה לכולם: להעלות ל-1/1 ול-1/2, וצינתוק לרשימה 1 ולרשימה 3.';
+  assert.equal((await adm.run('set_system_guide', { system: 'היכל', guide })).saved, true);
+  assert.equal((await adm.run('list_systems', {})).systems[0].guide, guide);
+  const { systemsFor } = await import('../src/files.js');
+  const fns = callFunctions(env, { cfg: { webSearch: false }, phone: '0501230000', callId: 'c1', systems: await systemsFor(env, { phone: '0501230000' }) });
+  assert.ok(fns.note.includes(guide));
+  assert.match(fns.note, /שאל אם לבצע את כולם/);
+  assert.ok(!fns.declarations.some((d) => d.name === 'set_system_guide')); // a client cannot change it
 });

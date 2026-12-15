@@ -94,7 +94,8 @@ export const DECLARATIONS = [
   },
   { name: 'list_groups', description: 'רשימת הקבוצות: שם, כמה חברים, והגבלות.', parameters: { type: 'OBJECT', properties: {} } },
   { name: 'send_tzintuk', description: 'צינתוק עכשיו (חינם) לטלפון, דרך רשימת הצינתוקים שלו. מענה והקשה על 1 מעבירים לשלוחת ה-AI. ריק = למתקשר עצמו.', parameters: { type: 'OBJECT', properties: { phone: { type: 'STRING', description: 'מספר או שם; ריק = המתקשר' } } } },
-  { name: 'list_systems', description: 'המערכות המחוברות ומי הלקוחות של כל אחת.', parameters: { type: 'OBJECT', properties: {} } },
+  { name: 'list_systems', description: 'המערכות המחוברות ומי הלקוחות של כל אחת, עם ההנחיות של כל מערכת.', parameters: { type: 'OBJECT', properties: {} } },
+  { name: 'set_system_guide', description: 'עדכון ההנחיות והמבנה של מערכת (מה עושים בה בכל סוג עבודה, למשל: הודעה לכולם עולה ל-1/1 ול-1/2 ויוצא צינתוק לרשימות 1 ו-3). קרא קודם את ההנחיות הקיימות ב-list_systems, ושלח את הנוסח המלא החדש. רק אחרי שהמנהל אישר את הנוסח.', parameters: { type: 'OBJECT', properties: { system: { type: 'STRING', description: 'שם המערכת' }, guide: { type: 'STRING', description: 'הנוסח המלא של ההנחיות (מחליף את הקיים)' } }, required: ['system', 'guide'] } },
   {
     name: 'set_group', description: 'יצירת קבוצה (אם אין קבוצה בשם הזה) או עדכון שלה. רק השדות שנשלחים משתנים. ערך -1 מחזיר שדה להגדרה הכללית.',
     parameters: {
@@ -565,6 +566,14 @@ const BROWSE_DECLARATION = {
   },
 };
 
+/** Each system's structure and habits, as the admin wrote them: the AI works by them and asks about them. */
+function guides(systems) {
+  const g = systems.map((s) => [s.name, rulesOfSystem(s).guide]).filter(([, t]) => t);
+  if (!g.length) return '';
+  return `\n\nהמבנה וההרגלים של המערכות (מהמנהל; זה הרקע של כל עבודה במערכת):\n${g.map(([n, t]) => `--- ${n} ---\n${t}`).join('\n')}\n` +
+    'לפני כל העלאה, צינתוק או שינוי במערכת שיש לה הנחיות כאלה, בדוק מה ההנחיות אומרות על סוג הדבר הזה (למשל הודעה לכולם). אם הן אומרות שצריך עוד צעדים (להעלות גם לשלוחה נוספת, לשלוח צינתוק לרשימות), אמור למשתמש את כל הצעדים ושאל אם לבצע את כולם, או רק חלק. אם לא ברור מאיזה סוג הדבר, שאל. אל תבצע צעד נוסף בלי אישור, ואחרי הביצוע אמור מה נעשה בכל צעד. לכמה שלוחות: audio_job אחד, ואז אותו מקור (draft:<מספר>) לכל שלוחה נוספת.';
+}
+
 export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null, conv = null, system = null, systems = null, limited = false, via = 'phone', who: whoKey = phone, attachments = [], createdDrafts = [], emails = [], name: clientName = '', history = [], fetchImpl = fetch }) {
   systems = systems || (system ? [system] : []);
   const mail = via === 'email';
@@ -597,7 +606,7 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
     state,
     declarations,
     rounds: canBrowse ? 10 : 6,
-    note: [reportNote(cfg, mail), files ? `${FILE_NOTE}\n${systems.length > 1 ? `למתקשר יש כמה מערכות: ${systems.map((x) => x.name).join(', ')}. שאל באיזו מהן לטפל, אם לא נאמר.` : `המערכת של המתקשר: ${systems[0].name}.`}` : '', canBrowse ? (real ? REAL_BROWSER_NOTE : BROWSE_NOTE) : ''].filter(Boolean).join('\n\n'),
+    note: [reportNote(cfg, mail), files ? `${FILE_NOTE}\n${systems.length > 1 ? `למתקשר יש כמה מערכות: ${systems.map((x) => x.name).join(', ')}. שאל באיזו מהן לטפל, אם לא נאמר.` : `המערכת של המתקשר: ${systems[0].name}.`}${guides(systems)}` : '', canBrowse ? (real ? REAL_BROWSER_NOTE : BROWSE_NOTE) : ''].filter(Boolean).join('\n\n'),
     async run(name, args) {
       if (files && name === 'start_recording') { state.record = true; return { will_record_after_your_answer: true }; }
       if (files && FILE_DECLARATIONS.some((d) => d.name === name)) return files.run(name, args);
@@ -849,7 +858,17 @@ export function adminFunctions(env, by, fetchImpl = fetch) {
     async list_systems() {
       const systems = await all(env, `SELECT id, name, rules FROM ai_systems ORDER BY name`);
       const clients = await all(env, `SELECT phone, name, system_ids FROM ai_phones WHERE system_ids IS NOT NULL AND system_ids != ''`);
-      return { systems: systems.map((s) => ({ name: s.name, rules: rulesOfSystem(s), clients: clients.filter((c) => clientSystemIds(c).includes(s.id)).map((c) => c.name || c.phone) })) };
+      return { systems: systems.map((s) => ({ name: s.name, rules: rulesOfSystem(s), guide: rulesOfSystem(s).guide || undefined, clients: clients.filter((c) => clientSystemIds(c).includes(s.id)).map((c) => c.name || c.phone) })) };
+    },
+    async set_system_guide({ system, guide }) {
+      const rows = await all(env, `SELECT id, name, rules FROM ai_systems`);
+      const s = rows.find((x) => x.name === String(system ?? '').trim()) || rows.find((x) => x.name.includes(String(system ?? '').trim()));
+      if (!s) throw new Error(`אין מערכת בשם ${system}. יש: ${rows.map((x) => x.name).join(', ')}`);
+      const rules = rulesOfSystem(s);
+      rules.guide = String(guide ?? '').trim().slice(0, 4000);
+      await run(env, `UPDATE ai_systems SET rules = ?, updated_at = ? WHERE id = ?`, JSON.stringify(rules), nowSec(), s.id);
+      console.log('[ivr-ai] admin by phone', by, 'guide', s.name);
+      return { saved: true, system: s.name, guide: rules.guide };
     },
     async reset_phone_counter({ phone }) {
       const p = await who(env, phone);
