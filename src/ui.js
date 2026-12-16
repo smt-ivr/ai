@@ -62,6 +62,10 @@ main{max-width:1180px;margin:0 auto;padding:18px 16px 60px}
 .side{position:sticky;top:0;height:100vh;overflow-y:auto;background:var(--panel);border-inline-end:1px solid var(--line);display:flex;flex-direction:column;padding:14px 10px;gap:2px;z-index:20}
 .side .brand{margin:0 6px 12px;font-size:16.5px}
 .side-g{font-size:11.5px;font-weight:700;color:var(--muted);letter-spacing:.3px;padding:12px 12px 4px}
+.ver{display:inline-flex;align-items:center;gap:6px;margin-inline-start:10px;padding:5px 11px;border-radius:999px;border:1px solid var(--line, #ddd);background:var(--panel-2);color:var(--ink-2);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.ver svg{width:14px;height:14px}.ver code{font-size:12px;opacity:.75}
+.ver.fresh{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+@media (max-width:640px){.ver code{display:none}.ver{font-size:12px;padding:4px 8px}}
 .side-b{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;padding:9px 12px;border-radius:10px;color:var(--ink-2);cursor:pointer;font-weight:550;font-size:14.5px;text-align:start}
 .side-b:hover{background:var(--panel-2);color:var(--ink)}
 .side-b.on{background:var(--accent-soft);color:var(--accent);font-weight:700}
@@ -515,7 +519,7 @@ function render() {
   }).join('');
   $('#app').innerHTML = '<div class="shell" id="shell"><aside class="side"><div class="brand"><div class="brand-mark">' + ic('spark') + '</div><div>שיחה עם AI<small>שלוחת Gemini בטלפון</small></div></div>' +
     '<nav>' + nav + '</nav><div class="side-foot"><a class="side-b" href="chat" style="text-decoration:none">' + ic('spark') + '<span>צ׳אט AI חופשי</span></a><button class="side-b" id="out">' + ic('logout') + '<span>יציאה</span></button></div></aside>' +
-    '<div class="scrim" id="scrim"></div><div class="content"><div class="bar"><div class="bar-in"><button class="btn ghost icon menu-btn" id="menu" aria-label="תפריט">' + ic('menu') + '</button><h1 id="ptitle"></h1><span class="grow"></span><span id="pactions"></span></div></div>' +
+    '<div class="scrim" id="scrim"></div><div class="content"><div class="bar"><div class="bar-in"><button class="btn ghost icon menu-btn" id="menu" aria-label="תפריט">' + ic('menu') + '</button><h1 id="ptitle"></h1><span class="grow"></span><span id="pactions"></span><button class="ver" id="ver" title="הגרסה שרצה עכשיו">גרסה…</button></div></div>' +
     '<main id="main"></main></div></div>';
   $('#out').onclick = logout;
   $('#menu').onclick = () => $('#shell').classList.toggle('open');
@@ -525,6 +529,7 @@ function render() {
   if (!restoring) history.replaceState(null, '', hashOf());
   showTab(state.tab, true);
   refreshCounts();
+  showVersion();
   clearInterval(render.timer);
   render.timer = setInterval(refreshCounts, 60000);
 }
@@ -698,6 +703,24 @@ async function viewHome() {
   liveLoop();
 }
 
+// which version of the site is live, and when it was published (stamped on deploy)
+async function showVersion() {
+  const b = $('#ver');
+  if (!b) return;
+  const when = (ms) => ms ? new Date(ms).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'לא ידוע';
+  const ago = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'עכשיו' : m < 60 ? 'לפני ' + m + ' דק׳' : m < 1440 ? 'לפני ' + Math.round(m / 60) + ' שע׳' : 'לפני ' + Math.round(m / 1440) + ' ימים'; };
+  try {
+    const v = await api('version');
+    const fresh = v.deployed_at && Date.now() - v.deployed_at < 3600000;
+    b.className = 'ver' + (fresh ? ' fresh' : '');
+    b.innerHTML = ic('spark') + '<span>פורסם ' + (v.deployed_at ? when(v.deployed_at) + ' · ' + ago(v.deployed_at) : 'לא ידוע') + '</span>' + (v.commit ? '<code>' + esc(v.commit) + '</code>' : '');
+    b.onclick = () => dialog('הגרסה שרצה עכשיו', '<div class="kv"><div><b>פורסמה באתר:</b> ' + when(v.deployed_at) + (v.deployed_at ? ' (' + ago(v.deployed_at) + ')' : '') + '</div>' +
+      '<div><b>השינוי האחרון:</b> ' + (v.message ? esc(v.message) : 'לא ידוע') + '</div>' +
+      '<div><b>נכתב בקוד:</b> ' + when(v.committed_at) + '</div>' +
+      '<div><b>מספר גרסה:</b> <code>' + esc(v.commit || '-') + '</code>' + (v.version_id ? ' <span class="muted small" dir="ltr">' + esc(v.version_id.slice(0, 8)) + '</span>' : '') + '</div></div>');
+  } catch (e) { b.textContent = 'גרסה לא ידועה'; }
+}
+
 // who is on the AI line now: asked every second while the home page is open (and the tab is shown)
 let liveRun = 0;
 function liveLoop() {
@@ -790,7 +813,27 @@ async function viewThread(k) {
     '<button class="btn sm" data-phone="' + esc(m0.phone) + '">' + ic('users') + ' כרטיס הלקוח</button>' +
     '<button class="btn sm" id="allc">' + ic('chat') + ' כל השיחות שלו</button></div>' +
     (r.resumed_from ? '<div class="msg"><div class="msg-h">' + ic('reset') + ' השיחה הזו ממשיכה שיחה קודמת. <button class="link" id="prevc">לשיחה הקודמת</button></div></div>' : '') +
-    '<div class="thread"><div class="chat">' + turns + rings + '</div></div></div>';
+    '<div class="thread"><div class="chat">' + turns + rings + '</div></div></div>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('chat') + ' המשך את השיחה מהאתר</h3></div>' +
+    '<div class="muted small" style="margin-bottom:8px">ה-AI ימשיך את השיחה הזו בשם ' + esc(m0.name || m0.phone) + ', עם המערכות, הטיוטות וההרשאות שלו. מה שתכתבו נשמר בשיחה, וכך גם שיחה הבאה שלו תמשיך מכאן.</div>' +
+    '<textarea id="contQ" rows="3" placeholder="למשל: תעלה את טיוטה 54, ותתזמן צינתוק לשעה 13:00 לרשימות 1 ו-3"></textarea>' +
+    '<div class="row" style="margin-top:8px;gap:8px"><button class="btn primary" id="contGo">' + ic('send') + ' שליחה</button><span class="muted small" id="contS"></span></div>' +
+    '<div id="contA"></div></div>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('today') + ' הטיוטות של הלקוח</h3></div><div id="thDrafts"></div></div>';
+  drawDrafts($('#thDrafts'), m0.phone, 'draft').catch(() => { $('#thDrafts').innerHTML = '<div class="empty">לא נטענו</div>'; });
+  $('#contGo').onclick = async () => {
+    const q = $('#contQ').value.trim();
+    if (!q) return;
+    const go = $('#contGo');
+    go.disabled = true; $('#contS').textContent = 'ה-AI עובד על זה… (עד דקה)';
+    try {
+      const a = await api('conversations/continue', { method: 'POST', body: { k: k, question: q } });
+      toast('נענה ונשמר בשיחה' + (a.drafts.length ? ' · טיוטות חדשות: ' + a.drafts.join(', ') : ''));
+      await viewThread(k);
+      const box = $('#thDrafts');
+      if (box) box.scrollIntoView({ block: 'nearest' });
+    } catch (e) { go.disabled = false; $('#contS').textContent = ''; fail(e); }
+  };
   $('#back').onclick = () => { state.conv = ''; viewMessages().catch(fail); };
   $('#allc').onclick = () => { state.conv = ''; state.phone = m0.phone; state.offset = 0; viewMessages().catch(fail); };
   if ($('#prevc')) $('#prevc').onclick = () => { state.conv = r.resumed_from; viewMessages().catch(fail); };

@@ -800,6 +800,7 @@ function guides(systems) {
 export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null, conv = null, system = null, systems = null, limited = false, via = 'phone', who: whoKey = phone, attachments = [], createdDrafts = [], emails = [], name: clientName = '', history = [], fetchImpl = fetch }) {
   systems = systems || (system ? [system] : []);
   const mail = via === 'email';
+  const noCall = mail || via === 'admin'; // by mail or from the admin page: no live call to end, record in or ring after
   const files = systems.length ? fileTools(env, { systems, admin, phone, via, who: whoKey, attachments, createdDrafts, ctx, fetchImpl }) : null;
   /** Files to play after the answer, in the order asked (several calls of play_file = a playlist). */
   const addPlay = (path) => { if (state.play.length >= MAX_PLAY) throw new Error(`אפשר להשמיע עד ${MAX_PLAY} קבצים בתשובה אחת`); state.play.push(path); };
@@ -823,8 +824,8 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
   const adm = admin ? adminFunctions(env, phone, fetchImpl) : null;
   const real = canBrowse && hasBrowser(env);
   const declarations0 = [...(files ? files.declarations : []), ...(canBrowse ? [real ? REAL_BROWSER_DECLARATION : BROWSE_DECLARATION] : []), ...CALL_DECLARATIONS.filter((d) => (conv || !/_conversation/.test(d.name) || d.name === 'new_conversation') && (!['web_search', 'read_url'].includes(d.name) || (cfg.webSearch && !limited)) && (d.name !== 'create_music' || (cfg.musicEnabled && !limited))), ...(adm ? adm.declarations : [])];
-  const declarations = [...declarations0, ...EXTRA_DECLARATIONS, MY_REPORTS_DECLARATION, ...(!mail && callId ? [RING_DECLARATION] : []), ...(admin ? ADMIN_REPORT_DECLARATIONS : [])]
-    .filter((d) => !mail || !['end_call', 'new_conversation', 'start_recording'].includes(d.name));
+  const declarations = [...declarations0, ...EXTRA_DECLARATIONS, MY_REPORTS_DECLARATION, ...(!noCall && callId ? [RING_DECLARATION] : []), ...(admin ? ADMIN_REPORT_DECLARATIONS : [])]
+    .filter((d) => !noCall || !['end_call', 'new_conversation', 'start_recording'].includes(d.name));
   return {
     state,
     declarations,
@@ -857,7 +858,7 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
         return { sent_to: to.map((x) => x.replace(/^(.).*(@.*)$/, '$1…$2')) };
       }
       if (name === 'ring_me_when_ready') {
-        if (mail || !callId) throw new Error('צינתוק אפשר לבקש רק בשיחה');
+        if (noCall || !callId) throw new Error('צינתוק אפשר לבקש רק בשיחה');
         // the work may already be over (music is often ready in a few seconds): then say so now, no ring
         const running = (await first(env, `SELECT (SELECT COUNT(*) FROM ai_media WHERE phone = ? AND status = 'pending' AND at > ?) + (SELECT COUNT(*) FROM ai_bg WHERE phone = ? AND at > ?) AS n`, phone, nowSec() - 900, phone, nowSec() - 900)).n;
         if (!running) {

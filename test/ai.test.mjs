@@ -2072,3 +2072,31 @@ test('admin: who is on the AI line now (only calls inside the AI extension), and
   const row = await env.DB.prepare(`SELECT * FROM ai_library WHERE id = ?`).bind(m.data.id).first();
   assert.deepEqual([row.phone, row.kind, row.name, row.origin, row.seconds], ['0501230000', 'audio', 'עוד ישמע', 'admin', 1]);
 });
+
+test('admin page: continue an ended conversation as the client, saved in the same conversation; the live version', async () => {
+  const { env, key } = await setup();
+  const token = await loginToken(env);
+  const sent = [];
+  const f = fakeGemini(sent);
+  const base = { key, ApiPhone: '0507777777', ApiCallId: 'callW' };
+  await call(env, base, f);
+  await call(env, { ...base, q1: 'תעלה את ההקלטה' }, f);
+  const k = 'callW#0';
+  const r = await admin(env, 'POST', 'conversations/continue', { k, question: 'תמשיך ותעלה' }, token, f);
+  assert.equal(r.status, 200);
+  assert.match(r.data.answer, /^תשובה 2/);
+  const sys = sent[1].body.systemInstruction.parts[0].text;
+  assert.match(sys, /המשך מהאתר/);
+  assert.equal(sent[1].body.contents.length, 3); // the call's question and answer, then the new request
+  const names = (sent[1].body.tools || []).flatMap((t) => t.functionDeclarations || []).map((d) => d.name);
+  assert.ok(!names.includes('end_call') && !names.includes('start_recording'));
+  const th = (await admin(env, 'GET', 'conversations/thread?k=' + encodeURIComponent(k), null, token)).data;
+  assert.equal(th.rows.length, 2);
+  assert.equal(th.rows[1].speaker, 'מנהל מהאתר');
+  assert.equal(th.rows[1].phone, '0507777777');
+  assert.equal((await admin(env, 'POST', 'conversations/continue', { k: 'nope#0', question: 'x' }, token, f)).status, 404);
+  assert.equal((await admin(env, 'POST', 'conversations/continue', { k, question: 'x' }, null, f)).status, 401);
+  const v = await admin(env, 'GET', 'version', null, token);
+  assert.equal(v.status, 200);
+  assert.ok('deployed_at' in v.data && 'commit' in v.data);
+});

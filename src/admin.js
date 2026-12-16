@@ -9,11 +9,14 @@ import { checkToken as checkYemot, download, remove, upload, yemotToken, YemotEr
 import { closeBrowser } from './browser.js';
 import { cleanRules, discardDrafts, draftAudio, publishDrafts } from './drafts.js';
 import { addMaterial, clientSystemIds, keepAudio, listMaterials, systemsFor, toWav } from './files.js';
+import { clientFiles } from './ivr.js';
+import { historyOf } from './memory.js';
 import { adminEmails, answerReport, cardHtml, closeReport, listReports, sendMail } from './reports.js';
 import { blockMail, mailGuardList, unblockMail } from './mailguard.js';
 import { listDates, phoneLists } from './tzintuk.js';
 import { aiExtension, approvedCallerIds, ensureRegisterExtension, readExtIni, writeExtIni, isRegistered, registerPath, sendTzintuk, tzintukCaller } from './tzintuk.js';
 import { forgetJar } from './web.js';
+import { BUILD } from './build-info.js';
 import { ADMIN_NOTE, CALL_NOTE, callFunctions, priorityNote, userNote } from './tools.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -297,6 +300,45 @@ const ROUTES = [
     const rings = await all(env, `SELECT status, what, summary, at, sent_at FROM ai_notify WHERE call_id = ? OR call_id = ? ORDER BY id`, k, callId).catch(() => []);
     return json({ k, via: String(k).startsWith('mail:') ? 'email' : 'phone', rows, resumed_from: resumed?.from_conv || null, rings });
   }],
+  // Continue a conversation that ended, from the admin page: the AI answers as in that conversation (the client's
+  // systems, drafts, memory and permissions), and the turn is saved in it, so a call or mail later continues from here.
+  ['POST', /^conversations\/continue$/, async (env, req, url, m, ctx) => {
+    const b = await body(req);
+    const k = String(b.k ?? '');
+    const question = String(b.question ?? '').trim().slice(0, 4000);
+    if (!question) throw new HttpError(400, 'כתבו מה לבקש');
+    const head = await first(env, `SELECT call_id, phone FROM ai_messages WHERE COALESCE(conv, call_id) = ? AND phone IS NOT NULL ORDER BY id LIMIT 1`, k);
+    if (!head) throw new HttpError(404, 'השיחה לא נמצאה');
+    const phone = head.phone;
+    const cfg = await getConfig(env);
+    const rules = await rulesOf(env, cfg, phone);
+    const client = (await getPhone(env, phone)) || {};
+    const systems = await systemsFor(env, { phone });
+    const history = await historyOf(env, phone, k);
+    const createdDrafts = [];
+    const t0 = Date.now();
+    const key = await geminiKey(env);
+    const fns = callFunctions(env, { cfg, key, admin: rules.admin, phone, ctx: ctx.ctx, callId: head.call_id, conv: k, systems, limited: !!rules.topics, via: 'admin', who: phone, createdDrafts, emails: listOf(client.emails), name: client.name || '', history, fetchImpl: ctx.fetchImpl });
+    const info = [
+      `פרטי הלקוח: ${client.name || ''} (טלפון ${phone}).${systems.length ? ` המערכות שלו: ${systems.map((x) => x.name).join(', ')}.` : ' אין לו מערכות משויכות.'}`,
+      ...(await clientFiles(env, phone, { hasSystem: systems.length > 0 })),
+    ].join('\n');
+    const webNote = `המשך מהאתר: השיחה הזו כבר הסתיימה בטלפון או במייל, ו${cfg.adminName || 'המנהל'} ממשיך אותה עכשיו מממשק הניהול בשם הלקוח, כדי להשלים מה שנשאר פתוח. מה שנכתב כאן הוא בקשה בשם הלקוח: בצע אותה בכלים בהרשאות של הלקוח, כאילו הלקוח ביקש. אין כאן שיחת טלפון: אין הקלטה, אין השמעה ואין ניתוק. טיוטה שנוצרה: כתוב את מספרה, לאן תעלה ואם תדרוס קובץ קיים; המנהל ישמע אותה באתר ויאשר. אם חסר פרט, אל תנחש: כתוב מה חסר. ענה בטקסט קצר וברור.`;
+    let row;
+    try {
+      const r = await ask({
+        key, cfg: { ...cfg, maxChars: 3000, timeoutSec: 60, backupModel: '' }, question, history, fetchImpl: ctx.fetchImpl, functions: fns,
+        instructions: [webNote, rules.instructions, CALL_NOTE, fns.note, rules.admin ? ADMIN_NOTE : userNote(cfg), info, priorityNote([rules.instructions, rules.topics && `מותר לדבר רק על: ${rules.topics}`].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n'),
+      });
+      row = { status: 'ok', answer: r.text, error: null, tokens: r.tokens + fns.state.tokens, actions: r.actions || [] };
+    } catch (e) {
+      row = { status: 'error', answer: '', error: String(e?.message || e).slice(0, 500), tokens: 0, actions: [] };
+    }
+    await run(env, `INSERT INTO ai_messages (call_id, q_name, phone, question, answer, status, error, ms, tokens, at, speaker, conv, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      head.call_id, `web${Date.now()}`, phone, question, row.answer, row.status, row.error, Date.now() - t0, row.tokens, nowSec(), 'מנהל מהאתר', k, fns.state.forgotCurrent ? 1 : null);
+    if (row.status === 'error') throw new HttpError(502, row.error);
+    return json({ answer: row.answer, actions: row.actions, drafts: [...new Set(createdDrafts)], ms: Date.now() - t0 });
+  }],
   // Tzintukim: who asked to be rung, what was sent, what failed; and (on request) who is on their list now.
   ['GET', /^tzintuk$/, async (env) => {
     const rows = await all(env, `SELECT n.*, p.name FROM ai_notify n LEFT JOIN ai_phones p ON p.phone = n.phone ORDER BY n.id DESC LIMIT 300`);
@@ -558,6 +600,12 @@ const ROUTES = [
     catch (e) { if (e instanceof YemotError) throw new HttpError(404, `הקובץ כבר לא נמצא במערכת (${e.message})`); throw e; }
   }],
   // who is on the AI line right now (Yemot's live calls of the AI line's own system, only inside the AI extension)
+  // which version is live: the commit stamped on deploy, and when Cloudflare received it
+  ['GET', /^version$/, async (env) => {
+    const meta = env.CF_VERSION_METADATA || {};
+    const deployed = meta.timestamp ? Date.parse(meta.timestamp) : BUILD.builtAt;
+    return json({ commit: BUILD.commit || '', message: BUILD.message || '', committed_at: BUILD.committedAt || null, deployed_at: deployed || null, version_id: meta.id || '' });
+  }],
   ['GET', /^live$/, async (env, req, url, m, ctx) => json(await liveCalls(env, ctx.fetchImpl))],
   ['POST', /^phones\/([^/]+)\/reset$/, async (env, req, url, m) => {
     const phone = phoneParam(m[1]);
