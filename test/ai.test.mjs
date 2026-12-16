@@ -2380,3 +2380,37 @@ test('a song played as a stream (HLS) downloads as one file; a page with several
   assert.equal(row.status, 'error');
   assert.match(row.summary, /השיר עוד לא הורד/);
 });
+
+test('the sweep: work that never started is sent again once; stuck work ends as failed and the caller gets a tzintuk', async () => {
+  const { env } = await setup();
+  await putSetting(env, 'yemot_token', 'own:pw');
+  const P = '0507779999', now = Math.floor(Date.now() / 1000);
+  const rung = [];
+  const web = async (url) => {
+    const u = new URL(String(url));
+    const action = u.pathname.split('/').pop();
+    if (action === 'TzintukimListManagement') return new Response(JSON.stringify({ responseStatus: 'OK', enteres: [{ phone: P }] }));
+    if (action === 'RunTzintuk') { rung.push(1); return new Response('{"responseStatus":"OK"}'); }
+    return new Response('{"responseStatus":"OK"}');
+  };
+  const ins = (at, started) => env.DB.prepare(`INSERT INTO ai_bg (phone, what, at, kind, payload, status, started_at) VALUES (?, 'הורדת שיר', ?, 'song', '{}', 'running', ?)`).bind(P, at, started).run().then((r) => r.meta.last_row_id);
+  const waiting = await ins(now - 300, null), stuck = await ins(now - 1200, now - 1100), fresh = await ins(now - 30, now - 20);
+  const sent = [], slow = [];
+  env.JOBS = { send: async (m) => sent.push(m) };
+  env.SLOW = { send: async (m) => slow.push(m) };
+  const { sweepBackground, startBackground } = await import('../src/jobs.js');
+  const r = await sweepBackground(env, web);
+  assert.equal(r.ended, 1);
+  assert.deepEqual(sent, [{ id: waiting }]); // sent again
+  const st = await env.DB.prepare(`SELECT status, summary, told_how FROM ai_bg WHERE id = ?`).bind(stuck).first();
+  assert.deepEqual([st.status, st.told_how], ['error', 'tzintuk']);
+  assert.match(st.summary, /לא הסתיימה בזמן/);
+  assert.equal(rung.length, 1);
+  assert.equal((await env.DB.prepare(`SELECT status FROM ai_bg WHERE id = ?`).bind(fresh).first()).status, 'running');
+  await sweepBackground(env, web);
+  assert.equal(sent.length, 1); // not again
+  // reading a folder goes to its own queue
+  await startBackground(env, null, { kind: 'index', phone: '', what: 'קריאה', payload: { source: 1 } });
+  assert.equal(slow.length, 1);
+  delete env.JOBS; delete env.SLOW;
+});

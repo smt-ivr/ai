@@ -41,6 +41,22 @@ max_batch_timeout = 0
 max_retries = 3
 max_concurrency = 10
 
+# Long, unhurried work (reading a big Drive folder) has its own queue, so it never holds up a song or music.
+[[queues.producers]]
+binding = "SLOW"
+queue = "ai-slow"
+
+[[queues.consumers]]
+queue = "ai-slow"
+max_batch_size = 1
+max_batch_timeout = 0
+max_retries = 2
+max_concurrency = 2
+
+# Every few minutes: background work that got stuck is ended, and its caller is told (src/jobs.js).
+[triggers]
+crons = ["*/3 * * * *"]
+
 # Workers Paid: CPU time per request or job (audio editing in the background can take a while).
 [limits]
 cpu_ms = 120000

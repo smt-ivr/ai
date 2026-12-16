@@ -4,7 +4,7 @@ import { handle } from './index.js';
 import { handleEmail } from './email.js';
 import { setMailer } from './reports.js';
 import { getSetting, init } from './data.js';
-import { consume } from './jobs.js';
+import { consume, sweepBackground } from './jobs.js';
 import PostalMime from './vendor/postal-mime/postal-mime.js';
 
 /** Sends a mail through Resend, from ai@<the sender's domain>. Key and sender: ai_settings resend_key, mail_from. */
@@ -61,6 +61,10 @@ export default {
   async queue(batch, env) {
     await init(env);
     await consume(batch, env);
+  },
+  async scheduled(event, env, ctx) {
+    await init(env);
+    ctx.waitUntil(sweepBackground(env).catch((e) => console.error('[ivr-ai] sweep', e?.message || e)));
   },
   async email(message, env, ctx) {
     try { await aiMail(message, env, ctx); } catch (err) { console.error('[ai-mail]', err?.stack || err); }

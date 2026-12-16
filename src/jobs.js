@@ -20,8 +20,9 @@ class NotYet extends Error {}
 export async function startBackground(env, waitCtx, { kind, phone, callId = null, what = '', payload = {} }) {
   const id = (await run(env, `INSERT INTO ai_bg (phone, what, at, call_id, kind, payload, status) VALUES (?, ?, ?, ?, ?, ?, 'running')`,
     String(phone || ''), String(what).slice(0, 200), nowSec(), callId, kind, JSON.stringify(payload))).meta.last_row_id;
-  if (env.JOBS?.send) {
-    try { await env.JOBS.send({ id }); await run(env, `UPDATE ai_bg SET runner = 'queue' WHERE id = ?`, id); return id; }
+  const q = kind === 'index' && env.SLOW?.send ? env.SLOW : env.JOBS;
+  if (q?.send) {
+    try { await q.send({ id }); await run(env, `UPDATE ai_bg SET runner = 'queue' WHERE id = ?`, id); return id; }
     catch (e) { console.error('[ivr-ai] queue', e?.message || e); await run(env, `UPDATE ai_bg SET last_error = ? WHERE id = ?`, `התור לא קיבל: ${String(e?.message || e).slice(0, 200)}`, id); }
   }
   await run(env, `UPDATE ai_bg SET runner = ? WHERE id = ?`, waitCtx?.waitUntil ? 'after' : 'inline', id);
@@ -166,7 +167,36 @@ export async function retryBackground(env, id, waitCtx) {
   if (!row) throw new Error('אין עבודה כזו');
   if (row.status === 'done') throw new Error('העבודה כבר הסתיימה בהצלחה');
   await run(env, `UPDATE ai_bg SET status = 'running', summary = NULL, done_at = NULL, told = NULL, told_how = NULL, at = ? WHERE id = ?`, nowSec(), row.id);
-  if (env.JOBS?.send) { await env.JOBS.send({ id: row.id }); await run(env, `UPDATE ai_bg SET runner = 'queue' WHERE id = ?`, row.id); return; }
+  const q = row.kind === 'index' && env.SLOW?.send ? env.SLOW : env.JOBS;
+  if (q?.send) { await q.send({ id: row.id }); await run(env, `UPDATE ai_bg SET runner = 'queue' WHERE id = ?`, row.id); return; }
   const work = runBackground(env, row.id, { attempt: 3, fetchImpl: waitCtx?.fetchImpl || fetch }).catch((e) => console.error('[ivr-ai] bg', e?.message || e));
   if (waitCtx?.waitUntil) waitCtx.waitUntil(work); else await work;
+}
+
+/**
+ * Every few minutes (cron): work that never started is sent again once; work that is stuck (never ended) is
+ * ended as failed, and its caller is told, with a tzintuk when he is on his list. Nobody waits for nothing.
+ */
+export async function sweepBackground(env, fetchImpl = fetch) {
+  const now = nowSec();
+  const rows = await all(env, `SELECT * FROM ai_bg WHERE status = 'running' AND at > ? ORDER BY id LIMIT 20`, now - 86400);
+  let ended = 0;
+  for (const row of rows) {
+    const long = row.kind === 'index' ? 20 * 60 : 16 * 60;
+    if (!row.started_at && now - row.at > 4 * 60 && row.attempts == null) {
+      // still in the queue after 4 minutes: once more, then it is left to the time limit
+      await run(env, `UPDATE ai_bg SET attempts = 0, last_error = ? WHERE id = ?`, 'לא התחיל בזמן, נשלח שוב', row.id);
+      const q = row.kind === 'index' && env.SLOW?.send ? env.SLOW : env.JOBS;
+      if (q?.send) await q.send({ id: row.id }).catch(() => {});
+      continue;
+    }
+    if (now - (row.started_at || row.at) < long) continue;
+    const summary = `${row.what || 'העבודה'} לא הצליחה: היא לא הסתיימה בזמן${row.last_error ? ` (${String(row.last_error).slice(0, 120)})` : ''}. אפשר לנסות שוב`;
+    const r = await run(env, `UPDATE ai_bg SET status = 'error', summary = ?, done_at = ? WHERE id = ? AND status = 'running'`, summary, now, row.id);
+    if (!r.meta?.changes) continue;
+    if (row.kind === 'music') { const p = JSON.parse(row.payload || '{}'); if (p.media) await run(env, `UPDATE ai_media SET status = 'error', error = ? WHERE id = ? AND status = 'pending'`, 'לא הסתיים בזמן', p.media).catch(() => {}); }
+    await tell(env, row, summary, fetchImpl).catch((e) => console.error('[ivr-ai] sweep tell', e?.message || e));
+    ended++;
+  }
+  return { checked: rows.length, ended };
 }
