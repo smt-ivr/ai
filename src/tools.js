@@ -334,8 +334,8 @@ export const FILE_DECLARATIONS = [
     parameters: { type: 'OBJECT', properties: { q: { type: 'STRING', description: 'חיפוש לפי שם, הערה או טקסט (לא חובה)' } } },
   },
   {
-    name: 'save_material', description: 'שמירת חומר אצל הלקוח לשימוש בהמשך (גם בשיחה אחרת וגם במייל): טקסט (מילים לשיר, נוסח הודעה) או קובץ שמע (מקור כמו ב-audio_job). תן שם ברור שהלקוח יזהה.',
-    parameters: { type: 'OBJECT', properties: { name: { type: 'STRING', description: 'שם, למשל "השיר של החתונה" או "המילים לפתיח"' }, text: { type: 'STRING', description: 'לטקסט: התוכן המלא' }, source: { type: 'STRING', description: 'לקובץ שמע: take:<מספר>, attachment:<מספר>, draft:<מספר>, ext:<שלוחה>/<קובץ>, music:<מספר>' }, note: { type: 'STRING', description: 'הערה: מה זה ולמה (לא חובה)' }, system: { type: 'STRING', description: 'למקור ext: שם המערכת, כשיש כמה' } }, required: ['name'] },
+    name: 'save_material', description: 'החומרים הם תיקייה פרטית של הלקוח, לא של מערכת: לשמירה לא צריך לשאול באיזו מערכת. שמירת חומר אצל הלקוח לשימוש בהמשך (גם בשיחה אחרת וגם במייל): טקסט (מילים לשיר, נוסח הודעה) או קובץ שמע (מקור כמו ב-audio_job). תן שם ברור שהלקוח יזהה.',
+    parameters: { type: 'OBJECT', properties: { name: { type: 'STRING', description: 'שם, למשל "השיר של החתונה" או "המילים לפתיח"' }, text: { type: 'STRING', description: 'לטקסט: התוכן המלא' }, source: { type: 'STRING', description: 'לקובץ שמע: take:<מספר>, attachment:<מספר>, draft:<מספר>, ext:<שלוחה>/<קובץ>, music:<מספר>' }, note: { type: 'STRING', description: 'הערה: מה זה ולמה (לא חובה)' }, system: { type: 'STRING', description: 'רק למקור ext: שם המערכת, כשיש כמה. לשאר המקורות (קובץ מצורף, הקלטה, טקסט) אין צורך במערכת' }, for_client: { type: 'STRING', description: 'למנהל בלבד: לשמור בחומרים של לקוח (הטלפון או השם שלו)' } }, required: ['name'] },
   },
   { name: 'read_material', description: 'כל התוכן של חומר (טקסט מלא, או פרטי קובץ).', parameters: { type: 'OBJECT', properties: { id: { type: 'INTEGER' } }, required: ['id'] } },
   {
@@ -593,21 +593,32 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
       if (name === 'save_material') {
         const label = String(args.name ?? '').trim();
         if (!label) throw new Error('חסר שם לחומר');
-        if (args.text != null && String(args.text).trim()) return { saved: `lib:${await addMaterial(env, { phone: phone || who, kind: 'text', name: label, note: args.note, text: args.text, origin: via })}` };
+        // the admin may save into a client's materials (by the client's phone or name)
+        let owner = phone || who;
+        if (args.for_client) {
+          if (!admin) throw new Error('רק המנהל שומר חומרים בשביל לקוח אחר');
+          const w = String(args.for_client).trim(), p = normalizePhone(w);
+          const c = p ? await first(env, `SELECT phone, name FROM ai_phones WHERE phone = ?`, p) : await first(env, `SELECT phone, name FROM ai_phones WHERE name LIKE ? ORDER BY updated_at DESC LIMIT 1`, `%${w}%`);
+          if (!c) throw new Error(`לא נמצא לקוח "${w}"`);
+          owner = c.phone;
+        }
+        const mine = owner === (phone || who);
+        if (args.text != null && String(args.text).trim()) return { saved: `lib:${await addMaterial(env, { phone: owner, kind: 'text', name: label, note: args.note, text: args.text, origin: mine ? via : 'admin' })}`, ...(mine ? {} : { for_client: owner }) };
         const ref = String(args.source ?? '').trim();
         if (!ref) throw new Error('צריך text (לטקסט) או source (לקובץ שמע)');
         const take = /^take:(\d+)$/i.exec(ref);
         if (take) {
           const row = await first(env, `SELECT * FROM ai_takes WHERE id = ?`, Number(take[1]));
           if (!row || (!admin && row.phone !== (phone || who))) throw new Error('ההקלטה לא נמצאה');
-          return { saved: `lib:${await addMaterial(env, { phone: phone || who, kind: 'audio', name: label, note: args.note, path: row.path, origin: 'call', ref })}` };
+          return { saved: `lib:${await addMaterial(env, { phone: owner, kind: 'audio', name: label, note: args.note, path: row.path, origin: 'call', ref })}` };
         }
-        const sys = /^(ext|attachment):/i.test(ref) ? pick(args.system) : systems[0] || null;
+        // only a file of a system (ext:) needs the system; an attachment, a draft, music … do not
+        const sys = /^ext:/i.test(ref) ? pick(args.system) : systems[0] || null;
         if (sys && /^ext:/i.test(ref)) args = { ...args, source: argsUnderRoot(sys, { source: ref }).source };
         const audio = await audioOf(env, { ...ctx, system: sys }, ref);
-        const id = await keepAudio(env, ctx, audio, { name: label, note: args.note || `נשמר מ-${ref}`, origin: via });
+        const id = await keepAudio(env, ctx, audio, { name: label, note: args.note || `נשמר מ-${ref}`, origin: mine ? via : 'admin', phone: owner });
         if (!id) throw new Error('אין לשלוחת ה-AI טוקן של ימות המשיח, ולכן אי אפשר לשמור קבצים');
-        return { saved: `lib:${id}` };
+        return { saved: `lib:${id}`, ...(mine ? {} : { for_client: owner }) };
       }
       if (name === 'update_material') {
         const m = await getMaterial(env, ctx, args.id);

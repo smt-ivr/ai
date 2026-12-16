@@ -8,7 +8,7 @@ import { AiError, ask, listModels, pickVoice, speak, systemText, VOICE_INFO } fr
 import { checkToken as checkYemot, download, remove, upload, yemotToken, YemotError } from './yemot.js';
 import { closeBrowser } from './browser.js';
 import { cleanRules, discardDrafts, draftAudio, publishDrafts } from './drafts.js';
-import { addMaterial, clientSystemIds, listMaterials, systemsFor } from './files.js';
+import { addMaterial, clientSystemIds, keepAudio, listMaterials, systemsFor, toWav } from './files.js';
 import { adminEmails, answerReport, cardHtml, closeReport, listReports, sendMail } from './reports.js';
 import { blockMail, mailGuardList, unblockMail } from './mailguard.js';
 import { listDates, phoneLists } from './tzintuk.js';
@@ -483,8 +483,20 @@ const ROUTES = [
   ['DELETE', /^phones\/([^/]+)$/, async (env, req, url, m) => { await run(env, `DELETE FROM ai_phones WHERE phone = ?`, phoneParam(m[1])); return json({ ok: true }); }],
   // the client's materials (kept by mail and by phone): list, add a text, play, rename, delete
   ['GET', /^phones\/([^/]+)\/materials$/, async (env, req, url, m) => json(await listMaterials(env, phoneParam(m[1]), { q: url.searchParams.get('q') || '', limit: 200 }))],
-  ['POST', /^phones\/([^/]+)\/materials$/, async (env, req, url, m) => {
+  ['POST', /^phones\/([^/]+)\/materials$/, async (env, req, url, m, ctx) => {
     const b = await body(req);
+    if (b.data) {
+      // an audio file from the page (any format: Yemot converts it in the AI line's own system)
+      const own = await yemotToken(env);
+      if (!own) throw new HttpError(400, 'אין לשלוחת ה-AI טוקן של ימות המשיח');
+      const bytes = Uint8Array.from(atob(String(b.data)), (c) => c.charCodeAt(0));
+      if (bytes.length > 40 * 1024 * 1024) throw new HttpError(400, 'הקובץ גדול מדי (עד 40MB)');
+      let audio;
+      try { audio = await toWav(own, bytes, String(b.mime || ''), String(b.filename || 'file'), ctx.fetchImpl, { wait: 1500 }); }
+      catch (e) { throw new HttpError(400, `לא הצלחתי לקרוא את הקובץ כשמע: ${e?.message || e}`); }
+      const name = String(b.name || b.filename || '').replace(/\.[a-z0-9]{2,4}$/i, '').trim() || 'קובץ';
+      return json({ id: await keepAudio(env, { fetchImpl: ctx.fetchImpl }, audio, { name, note: String(b.note || ''), origin: 'admin', phone: phoneParam(m[1]) }) }, 201);
+    }
     if (!String(b.name || '').trim() || !String(b.text || '').trim()) throw new HttpError(400, 'חסרים שם וטקסט');
     return json({ id: await addMaterial(env, { phone: phoneParam(m[1]), kind: 'text', name: b.name, note: b.note || '', text: b.text, origin: 'admin' }) }, 201);
   }],
@@ -509,6 +521,14 @@ const ROUTES = [
     if (!row?.path) throw new HttpError(404, 'הקובץ לא נמצא');
     try { return new Response(await download(await yemotToken(env), `${row.path}.wav`, ctx.fetchImpl), { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'private, max-age=600' } }); }
     catch (e) { if (e instanceof YemotError) throw new HttpError(502, e.message); throw e; }
+  }],
+  // a file that was uploaded to a system (from the activity log): heard here
+  ['GET', /^systems\/(\d+)\/file$/, async (env, req, url, m, ctx) => {
+    const sys = await first(env, `SELECT token FROM ai_systems WHERE id = ?`, +m[1]);
+    const path = String(url.searchParams.get('path') || '').replace(/\.wav$/i, '');
+    if (!sys || !/^\/?[\w\-/]{1,120}$/.test(path) || path.includes('..')) throw new HttpError(404, 'הקובץ לא נמצא');
+    try { return new Response(await download(sys.token, `/${path.replace(/^\/+/, '')}.wav`, ctx.fetchImpl), { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'private, max-age=300' } }); }
+    catch (e) { if (e instanceof YemotError) throw new HttpError(404, `הקובץ כבר לא נמצא במערכת (${e.message})`); throw e; }
   }],
   ['POST', /^phones\/([^/]+)\/reset$/, async (env, req, url, m) => {
     const phone = phoneParam(m[1]);

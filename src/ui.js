@@ -998,25 +998,58 @@ async function openPhone(phone, pane) {
 
 // what the client keeps: files sent by mail, recordings, music made, and texts (words, lyrics)
 const MAT_FROM = { mail: 'נשלח במייל', email: 'נשמר מהמייל', call: 'הוקלט בטלפון', phone: 'נשמר בשיחה', music: 'מוזיקה שנוצרה', admin: 'נוסף כאן' };
-async function drawMaterials(d, phone) {
+async function drawMaterials(d, phone, view) {
   const box = $('#plib', d);
-  const rows = await api('phones/' + encodeURIComponent(phone) + '/materials');
-  box.innerHTML = '<p class="hint" style="margin-top:0">מה שהלקוח שולח במייל, מקליט בשיחה, מוזיקה שנוצרה לו וטקסטים שביקש לשמור. נשמר עד שמוחקים, וזמין לו גם בטלפון וגם במייל (ה-AI מוצא לפי השם).</p>' +
+  view = view || { q: '', kind: '' };
+  const all = await api('phones/' + encodeURIComponent(phone) + '/materials');
+  const q = view.q.trim().toLowerCase();
+  const rows = all.filter((m) => (!view.kind || m.kind === view.kind) && (!q || (m.name + ' ' + (m.note || '') + ' ' + (m.text || '')).toLowerCase().includes(q)));
+  const audioN = all.filter((m) => m.kind === 'audio').length;
+  box.innerHTML = '<p class="hint" style="margin-top:0">התיקייה הפרטית של הלקוח: קבצים ששלח במייל, הקלטות, מוזיקה שנוצרה לו וטקסטים. לא שייכת למערכת מסוימת. נשמר עד שמוחקים, וזמין לו בטלפון ובמייל (ה-AI מוצא לפי השם).</p>' +
+    '<div id="mDrop" class="card" style="margin:0 0 12px;border:2px dashed var(--line);text-align:center;padding:16px;cursor:pointer">' + ic('folder') +
+    ' <b>העלאת קבצי שמע</b><div class="small muted">גוררים לכאן או לוחצים לבחירה (wav, mp3, m4a ועוד; אפשר כמה יחד)</div><input id="mFile" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.aac,.wma" multiple hidden></div>' +
+    '<div id="mProg" class="small muted" style="margin-bottom:8px"></div>' +
+    '<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px"><input id="mQ" class="grow" placeholder="חיפוש לפי שם, הערה או טקסט" value="' + esc(view.q) + '" style="min-width:160px">' +
+    [['', 'הכל (' + all.length + ')'], ['audio', 'שמע (' + audioN + ')'], ['text', 'טקסט (' + (all.length - audioN) + ')']].map((k) => '<button class="btn sm ' + (view.kind === k[0] ? 'primary' : 'ghost') + '" data-mkind="' + k[0] + '" type="button">' + k[1] + '</button>').join('') + '</div>' +
     (rows.length ? '<div class="card" style="margin:0">' + rows.map((m) => '<div class="msg"><div class="msg-h"><span class="chip ' + (m.kind === 'text' ? 'gold' : 'accent') + '">' + (m.kind === 'text' ? 'טקסט' : 'שמע') + '</span><b>' + esc(m.name) + '</b>' +
       '<span class="muted small">lib:' + m.id + ' · ' + (MAT_FROM[m.origin] || esc(m.origin || '')) + ' · ' + fmtDate(m.at) + (m.seconds ? ' · ' + m.seconds + ' שנ׳' : '') + '</span><span class="grow"></span>' +
       (m.kind === 'audio' ? '<button class="btn ghost sm" data-mplay="' + m.id + '">' + ic('send') + ' השמעה</button>' : '') +
       '<button class="btn ghost sm" data-medit="' + m.id + '">' + ic('edit') + ' עריכה</button><button class="btn ghost icon sm danger" data-mdel="' + m.id + '" title="מחיקה">' + ic('trash') + '</button></div>' +
       (m.note ? '<div class="small muted">' + esc(m.note) + '</div>' : '') + (m.kind === 'text' && m.text ? '<div class="msg-a" style="white-space:pre-wrap">' + esc(m.text) + (m.text_len > 300 ? '…' : '') + '</div>' : '') + '</div>').join('') + '</div>'
-      : '<div class="empty">' + ic('folder') + 'עוד אין חומרים שמורים</div>') +
-    '<div class="section-t">' + ic('plus') + ' הוספת טקסט</div><div class="grid2"><label class="f">שם<input id="mName" maxlength="120" placeholder="למשל: המילים לשיר"></label></div>' +
-    '<label class="f">הטקסט<textarea id="mText" rows="4"></textarea></label><button class="btn sm primary" id="mAdd" type="button">' + ic('check') + ' שמירה</button>';
-  const again = () => drawMaterials(d, phone).catch(fail);
+      : '<div class="empty">' + ic('folder') + (all.length ? 'לא נמצא חומר מתאים' : 'עוד אין חומרים שמורים') + '</div>') +
+    '<details style="margin-top:12px"><summary class="section-t" style="cursor:pointer">' + ic('plus') + ' הוספת טקסט</summary><div class="grid2"><label class="f">שם<input id="mName" maxlength="120" placeholder="למשל: המילים לשיר"></label></div>' +
+    '<label class="f">הטקסט<textarea id="mText" rows="4"></textarea></label><button class="btn sm primary" id="mAdd" type="button">' + ic('check') + ' שמירה</button></details>';
+  const again = () => drawMaterials(d, phone, view).catch(fail);
   $('#mAdd', box).onclick = async () => {
     try { await api('phones/' + encodeURIComponent(phone) + '/materials', { method: 'POST', body: { name: $('#mName', box).value, text: $('#mText', box).value } }); toast('נשמר'); again(); } catch (e) { fail(e); }
   };
+  let timer = null;
+  $('#mQ', box).oninput = (e) => { view.q = e.target.value; clearTimeout(timer); timer = setTimeout(() => { again(); setTimeout(() => { const i = $('#mQ', box); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 50); }, 300); };
+  // uploading: each file is read here and sent; the server converts it to the phone format
+  const drop = $('#mDrop', box), input = $('#mFile', box), prog = $('#mProg', box);
+  const send = async (files) => {
+    files = [...files].filter((f) => f.size);
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      prog.textContent = 'מעלה ' + (i + 1) + ' מתוך ' + files.length + ': ' + f.name + '…';
+      try {
+        if (f.size > 40 * 1024 * 1024) throw new Error('הקובץ גדול מ-40MB');
+        const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('לא הצלחתי לקרוא את הקובץ')); r.readAsDataURL(f); });
+        await api('phones/' + encodeURIComponent(phone) + '/materials', { method: 'POST', body: { filename: f.name, mime: f.type, data } });
+      } catch (e) { fail(new Error(f.name + ': ' + (e.message || e))); }
+    }
+    prog.textContent = '';
+    if (files.length) { toast(files.length > 1 ? 'הקבצים הועלו' : 'הקובץ הועלה'); again(); }
+  };
+  drop.onclick = () => input.click();
+  input.onchange = () => send(input.files);
+  drop.ondragover = (e) => { e.preventDefault(); drop.style.borderColor = 'var(--accent)'; };
+  drop.ondragleave = () => { drop.style.borderColor = ''; };
+  drop.ondrop = (e) => { e.preventDefault(); drop.style.borderColor = ''; send(e.dataTransfer.files); };
   box.onclick = async (e) => {
-    const pl = e.target.closest('[data-mplay]'), ed = e.target.closest('[data-medit]'), dl = e.target.closest('[data-mdel]');
-    if (pl) playUrl(pl, 'materials/' + pl.dataset.mplay + '/audio', rows.find((x) => x.id === +pl.dataset.mplay).name);
+    const pl = e.target.closest('[data-mplay]'), ed = e.target.closest('[data-medit]'), dl = e.target.closest('[data-mdel]'), kd = e.target.closest('[data-mkind]');
+    if (kd) { view.kind = kd.dataset.mkind; again(); return; }
+    if (pl) playUrl(pl, 'materials/' + pl.dataset.mplay + '/audio', all.find((x) => x.id === +pl.dataset.mplay).name);
     if (dl) {
       if (!(await ask({ title: 'מחיקת החומר', text: 'הלקוח לא יוכל להשתמש בו יותר.', ok: 'מחיקה', danger: true }))) return;
       try { await api('materials/' + dl.dataset.mdel, { method: 'DELETE' }); toast('נמחק'); again(); } catch (err) { fail(err); }
@@ -1431,6 +1464,7 @@ function actRow(a) {
     (a.system ? '<span class="chip accent">' + esc(a.system) + '</span>' : '') + '<span class="chip">' + (SVIA[a.via] || esc(a.via || '')) + '</span>' +
     '<span>' + esc(a.name || a.who || '') + (a.name && a.who && a.who !== 'admin' ? ' <span dir="ltr" class="muted">' + esc(a.who) + '</span>' : '') + '</span>' +
     '<span class="muted">' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') + '</span></div>' +
+    (a.kind === 'upload' ? (() => { let r = {}; try { r = JSON.parse(a.detail); } catch {} return (r.uploaded || []).map((p) => '<button class="btn ghost sm" style="float:left" data-fplay="' + a.system_id + '" data-fpath="' + esc(p) + '">' + ic('send') + ' השמעה <span dir="ltr">' + esc(p) + '</span></button>').join(''); })() : '') +
     '<div class="small' + (a.kind === 'error' ? ' err' : '') + '">' + (/^(list|check|play|discard)$/.test(a.kind) ? '<span dir="ltr">' + esc(actWhat(a)) + '</span>' : esc(actWhat(a)).replace(/(^|[\s,(])(\/[\w\/.*-]*)/g, '$1<span dir="ltr">$2</span>').replace(/(ext:[\w\/.-]+)/g, '<span dir="ltr">$1</span>')) + '</div></div></div>';
 }
 /** The log grouped by day. */
@@ -1484,6 +1518,10 @@ async function sysOverview(body) {
   draftButtons(body);
 }
 
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-fplay]');
+  if (b) playUrl(b, 'systems/' + b.dataset.fplay + '/file?path=' + encodeURIComponent(b.dataset.fpath), 'הקובץ שהועלה', b.dataset.fpath);
+});
 function draftButtons(main) {
   $$('[data-dplay]', main).forEach((b) => { b.onclick = () => playUrl(b, 'drafts/' + b.dataset.dplay + '/audio', 'טיוטה ' + b.dataset.dplay); });
   $$('[data-ddel]', main).forEach((b) => { b.onclick = async () => {

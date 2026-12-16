@@ -109,7 +109,7 @@ async function nextNumber(token, folder, fetchImpl) {
 const pad = (n) => String(n).padStart(3, '0');
 
 /** Any audio file -> telephone WAV: uploaded to Yemot to convert, downloaded back, the temporary file deleted. */
-async function toWav(token, bytes, mime, filename, fetchImpl, { wait = 1500, tries = 8 } = {}) {
+export async function toWav(token, bytes, mime, filename, fetchImpl, { wait = 1500, tries = 8 } = {}) {
   if (/wav/i.test(mime || '') || /\.wav$/i.test(filename || '')) {
     try { const a = parseWav(bytes); if (seconds(a) >= 0.3) return a; } catch { /* not plain PCM: let Yemot convert it */ }
   }
@@ -208,7 +208,7 @@ export async function source(env, ctx, ref, { background = false } = {}) {
   if ((m = /^attachment:(\d+)$/i.exec(r))) {
     const a = (ctx.attachments || [])[Number(m[1]) - 1];
     if (!a) throw new Error(`אין קובץ מצורף מספר ${m[1]}`);
-    return toWav(ctx.system.token, a.bytes, a.mime, a.filename, ctx.fetchImpl, { wait: ctx.waitMs ?? 1500 });
+    return toWav(ctx.system?.token || (await yemotToken(env)), a.bytes, a.mime, a.filename, ctx.fetchImpl, { wait: ctx.waitMs ?? 1500 });
   }
   if (/^ext:/i.test(r)) {
     const p = r.slice(4).replace(/^ivr2:/, '').replace(/^\/+/, '').replace(/\.wav$/i, '');
@@ -405,12 +405,12 @@ export async function getMaterial(env, ctx, id) {
   return row;
 }
 /** Audio kept as a material: copied into the AI line's own system. */
-export async function keepAudio(env, ctx, audio, { name, note = '', origin }) {
+export async function keepAudio(env, ctx, audio, { name, note = '', origin, phone = null }) {
   const own = await yemotToken(env);
   if (!own) return null;
   const path = `/aiq/lib_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   await upload(own, path, encodeWav(audio.samples, audio.rate), ctx.fetchImpl, 'audio/wav');
-  return addMaterial(env, { phone: ctx.phone || ctx.who, kind: 'audio', name, note, path, origin, seconds: Math.round(seconds(audio)) });
+  return addMaterial(env, { phone: phone || ctx.phone || ctx.who, kind: 'audio', name, note, path, origin, seconds: Math.round(seconds(audio)) });
 }
 
 /** The caller's recent takes, newest first. */
