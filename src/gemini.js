@@ -1,3 +1,10 @@
+/** base64 text to bytes: native (nodejs_compat Buffer) when there is one; much cheaper on CPU than a char loop. */
+function fromBase64(text) {
+  const B = globalThis.Buffer;
+  if (B) { const b = B.from(String(text), 'base64'); return new Uint8Array(b.buffer, b.byteOffset, b.byteLength); }
+  return Uint8Array.from(atob(String(text)), (c) => c.charCodeAt(0));
+}
+
 // Google Gemini (generateContent). The instructions set in the admin page go in systemInstruction,
 // together with fixed rules that make the answer fit a phone call (plain text, short, read aloud).
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
@@ -250,9 +257,7 @@ export async function speak({ key, cfg, text, fetchImpl = fetch, timeoutMs = 200
   const part = (data.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData?.data);
   if (!part) throw new AiError('Gemini לא החזיר קול');
   const rate = Number(/rate=(\d+)/.exec(part.inlineData.mimeType || '')?.[1]) || 24000;
-  const bin = atob(part.inlineData.data);
-  const pcm = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) pcm[i] = bin.charCodeAt(i);
+  const pcm = fromBase64(part.inlineData.data);
   return /wav/i.test(part.inlineData.mimeType || '') ? pcm : wav(pcm, rate);
 }
 
@@ -329,9 +334,7 @@ export async function makeMusic({ key, cfg, prompt, lyrics = '', singer = 'male'
   const part = (data.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData?.data);
   if (!part) throw new AiError('המודל לא החזיר מוזיקה');
   const mime = part.inlineData.mimeType || 'audio/wav';
-  const bin = atob(part.inlineData.data);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const bytes = fromBase64(part.inlineData.data);
   // raw PCM ("audio/L16;rate=…") gets a WAV header; mp3/wav are uploaded as they are (Yemot converts them)
   if (/L16|pcm/i.test(mime)) return { bytes: wav(bytes, Number(/rate=(\d+)/.exec(mime)?.[1]) || 48000), mime: 'audio/wav' };
   return { bytes, mime };

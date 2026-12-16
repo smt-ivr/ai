@@ -72,9 +72,18 @@ export async function upload(token, path, bytes, fetchImpl = fetch, mime = 'audi
   return saved && saved !== '/' ? saved : path;
 }
 
+// Native base64 (nodejs_compat): the old char-by-char way cost ~30ms of CPU for 30 seconds of audio, more than
+// the Workers free plan allows a whole request.
+const NodeBuffer = globalThis.Buffer;
 export function base64(buf) {
-  const bytes = new Uint8Array(buf);
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (NodeBuffer) return NodeBuffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
+}
+/** base64 text to bytes (native when there is Buffer). */
+export function fromBase64(text) {
+  if (NodeBuffer) { const b = NodeBuffer.from(String(text), 'base64'); return new Uint8Array(b.buffer, b.byteOffset, b.byteLength); }
+  return Uint8Array.from(atob(String(text)), (c) => c.charCodeAt(0));
 }

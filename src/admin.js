@@ -5,7 +5,7 @@ import {
   getGroup, listOf, moveClients, perOk, putSetting, rotateKey, rulesFor, rulesOf, run, saveConfig, todayStart, usedQuestions, windowStart,
 } from './data.js';
 import { AiError, ask, listModels, pickVoice, speak, systemText, VOICE_INFO } from './gemini.js';
-import { checkToken as checkYemot, download, remove, upload, yemotToken, YemotError } from './yemot.js';
+import { checkToken as checkYemot, download, fromBase64, remove, upload, yemotToken, YemotError } from './yemot.js';
 import { closeBrowser } from './browser.js';
 import { cleanRules, discardDrafts, draftAudio, publishDrafts } from './drafts.js';
 import { addMaterial, clientSystemIds, keepAudio, listMaterials, systemsFor, toWav } from './files.js';
@@ -45,7 +45,9 @@ const optInt = (v, lo, hi, what) => {
 
 /** The extension's ext.ini in Yemot: the link and key, and the hold music while Gemini answers. */
 export function extIni(cfg, key, link) {
-  const lines = ['type=api', `api_link=${link}`, `api_add_0=key=${key}`, 'api_hangup_send=yes'];
+  // api_end_goto=hangup: when the server fails (no answer, an error), Yemot plays M1607 (our own "a fault" file in
+  // the extension) and hangs up, instead of moving the caller back to the main extension
+  const lines = ['type=api', `api_link=${link}`, `api_add_0=key=${key}`, 'api_hangup_send=yes', 'api_end_goto=hangup'];
   if (cfg.holdMusic !== 'off') {
     lines.push('api_wait_answer_music_on_hold=yes');
     if (cfg.holdMusic === 'custom' && cfg.holdName) lines.push(`api_wait_answer_music_on_hold_different=${cfg.holdName}`);
@@ -558,7 +560,7 @@ const ROUTES = [
       // an audio file from the page (any format: Yemot converts it in the AI line's own system)
       const own = await yemotToken(env);
       if (!own) throw new HttpError(400, 'אין לשלוחת ה-AI טוקן של ימות המשיח');
-      const bytes = Uint8Array.from(atob(String(b.data)), (c) => c.charCodeAt(0));
+      const bytes = fromBase64(b.data);
       if (bytes.length > 40 * 1024 * 1024) throw new HttpError(400, 'הקובץ גדול מדי (עד 40MB)');
       let audio;
       try { audio = await toWav(own, bytes, String(b.mime || ''), String(b.filename || 'file'), ctx.fetchImpl, { wait: 1500 }); }
