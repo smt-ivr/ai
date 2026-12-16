@@ -209,6 +209,8 @@ async function phoneView(env, cfg, phone, row, stats, groups = null) {
     shared: rules.sharedQ,
     music_per_day: row?.music_per_day ?? null,
     eff_music: rules.musicPerDay,
+    can_forms: !!row?.can_forms,
+    can_download: !!row?.can_download,
     has_rules: !!row,
     allowed: rules.allowed,
     limit: rules.maxQ,

@@ -2241,3 +2241,12 @@ test('a partial update of a phone keeps everything it does not send', async () =
   const r = await env.DB.prepare(`SELECT * FROM ai_phones WHERE phone = '0507774444'`).first();
   assert.deepEqual([r.name, r.status, r.max_q, r.per_call, r.instructions, r.instr_mode, r.music_per_day, r.topics, r.offer_cut, r.can_download], ['לקוח', 'allowed', 0, 100, 'הנחיה', 'replace', 0, 'נושא', 1, 1]);
 });
+
+test('the phone page shows the special permissions as saved', async () => {
+  const { env } = await setup();
+  const token = await loginToken(env);
+  await admin(env, 'PUT', 'phones/0507775555', { name: 'x', can_download: true, can_forms: true }, token);
+  const p = (await admin(env, 'GET', 'phones/0507775555', null, token)).data;
+  assert.equal(p.can_download, true);
+  assert.equal(p.can_forms, true);
+});
