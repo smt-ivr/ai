@@ -12,7 +12,7 @@ import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
 import { tzintukTime, readExtIni, writeExtIni } from './tzintuk.js';
 import { addToTemplate, lastDays, listeningCsv, listeningReport, listeningRows, removeFromTemplate, templateEntries, templates, tzintukPhones } from './stats.js';
 import { addForm, cleanQuestions, entriesCsv, formEntries, formLink, formState, israelText, israelTime, KINDS, listForms, makeFormExtension } from './forms.js';
-import { aiExtension, askToRing, isRegistered, ringIfAsked, sendTzintuk, tzintukCaller, systemLists, listTzintuk, scheduleTzintuk, tzintukTasks, cancelTzintukTask } from './tzintuk.js';
+import { aiExtension, askToRing, isRegistered, ringIfAsked, sendTzintuk, tzintukCaller, systemLists, tzintukEntries, listTzintuk, scheduleTzintuk, tzintukTasks, cancelTzintukTask } from './tzintuk.js';
 import { clientSystemIds } from './files.js';
 import { base64, remove } from './yemot.js';
 import { blockedBy, discardDrafts, draftForPlay, existing, folderInfo, fullPath, pendingDrafts, publishDrafts, rulesOfSystem } from './drafts.js';
@@ -324,7 +324,7 @@ export const FILE_DECLARATIONS = [
       when: { type: 'STRING', description: 'לתזמון מראש: תאריך ושעה בשעון ישראל, בצורה 2026-12-16 20:30. בצינתוק קבוע כל שבוע: רק השעה, 20:30. ריק = עכשיו' },
       days: { type: 'ARRAY', items: { type: 'INTEGER' }, description: 'צינתוק קבוע כל שבוע בימים אלה (0 ראשון עד 6 שבת), בשעה שב-when' },
       skip_holy: { type: 'BOOLEAN', description: 'בתזמון: לא לצלצל בשבת ובחג (ברירת מחדל כן)' },
-      action: { type: 'STRING', enum: ['send', 'scheduled', 'cancel'], description: 'send שליחה או תזמון (ברירת מחדל), scheduled רשימת הצינתוקים המתוזמנים, cancel ביטול צינתוק מתוזמן' },
+      action: { type: 'STRING', enum: ['send', 'scheduled', 'cancel', 'members'], description: 'send שליחה או תזמון (ברירת מחדל), scheduled רשימת הצינתוקים המתוזמנים, cancel ביטול צינתוק מתוזמן, members מי רשום ברשימה (מספרים ושמות; למנהל בלבד)' },
       task_id: { type: 'INTEGER', description: 'בביטול: מספר הצינתוק המתוזמן' },
       caller_id: { type: 'STRING', description: 'הזיהוי היוצא של הצינתוק (מספר מאושר במערכת), לפי הנחיות המערכת לרשימה הזו' },
       confirmed: { type: 'BOOLEAN', description: 'רק אחרי אישור מפורש' } } },
@@ -481,6 +481,14 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
           return { ...r, system: sys.name };
         }
         const lists = (await systemLists(sys.token, fetchImpl)).filter((x) => !own.lists.length || own.lists.includes(x.name));
+        if (args.action === 'members') {
+          if (!admin) throw new Error('רק המנהל יכול לראות מי רשום ברשימות הצינתוקים. אפשר לבקש ממנו (report_to_admin)');
+          if (!args.list) return { system: sys.name, lists, note: 'לאיזו רשימה? (list)' };
+          const ml = lists.find((x) => x.name === String(args.list).trim());
+          if (!ml) throw new Error(`אין רשימה בשם ${args.list}. יש: ${lists.map((x) => x.name).join(', ')}`);
+          const entries = await tzintukEntries(sys.token, ml.name, fetchImpl);
+          return { system: sys.name, list: ml.name, count: entries.length, entries: entries.slice(0, 300), note: 'להשוואה בין רשימות: הצג כל רשימה ובדוק אילו מספרים יש רק באחת. מספרים אמור ספרה ספרה' };
+        }
         if (!args.list) return { system: sys.name, lists, note: lists.length ? 'אמור את הרשימות וכמה רשומים בכל אחת, ושאל לאיזו לשלוח' : 'אין במערכת רשימות צינתוקים' };
         const l = lists.find((x) => x.name === String(args.list).trim());
         if (!l) throw new Error(`אין רשימה בשם ${args.list}. יש: ${lists.map((x) => x.name).join(', ')}`);
@@ -684,7 +692,8 @@ export const CALL_NOTE = [
   'read_url: קריאת דף אינטרנט ציבורי בכתובת שהמתקשר אמר (למשל "תיכנס ל-ynet ותגיד מה הכותרות"). כתובת שנאמרה במילים המר לכתובת רגילה.',
   'web_search: חיפוש ברשת. השתמש בו בכל שאלה שצריך בשבילה מידע עדכני או מידע שאינך בטוח בו: מזג אוויר ותחזית, חדשות, זמנים, שעות פתיחה, מחירים, תוצאות, אירועים, כתובות וטלפונים של עסקים. אל תאמר שאין לך גישה לאינטרנט.',
   'end_call: ניתוק השיחה. כשהמתקשר מבקש לסיים, לנתק או נפרד, כתוב משפט פרידה קצר והפעל את הכלי.',
-  'כל חיוג הוא שיחה חדשה, ואינך זוכר שיחות קודמות. רק כשהמתקשר מבקש במפורש לחזור לשיחה קודמת ("תמשיך מאיפה שהפסקנו", "תיזכר בשיחה האחרונה", "השיחה מיום ראשון", "מה דיברנו על..."): resume_conversation עם which=last לשיחה האחרונה, או list_conversations (אפשר לפי תאריך) ואז resume_conversation עם id. אחרי זה המשך מאותו נושא בטבעיות, ואמור בקצרה על מה דיברתם.',
+  'לעולם אל תמציא סיבה לתקלה, ואל תאמר שמישהו תיקן משהו, אם זה לא כתוב לך במפורש. אם אינך יודע מה קרה, אמור שאינך יודע ושאפשר לנסות שוב או לפנות למנהל (report_to_admin).',
+  'כל חיוג הוא שיחה חדשה, ואינך זוכר שיחות קודמות. רק כשהמתקשר מבקש במפורש לחזור לשיחה קודמת ("תמשיך מאיפה שהפסקנו", "תיזכר בשיחה האחרונה", "השיחה מיום ראשון", "מה דיברנו על..."): resume_conversation עם which=last לשיחה האחרונה, או list_conversations (אפשר לפי תאריך) ואז resume_conversation עם id. אחרי זה המשך מאותו נושא בטבעיות, ואמור בקצרה על מה דיברתם. "איפה עצרנו" הוא תמיד מה שנאמר בסוף השיחה הקודמת (מ-resume_conversation): הפעל אותו לפני שאתה עונה, ואל תנחש מרשימת הטיוטות, מהעבודות או מתשובה שנקטעה.',
   'forget_conversation: כשהמתקשר מבקש למחוק שיחה ("תמחק את השיחה הזאת" = הנוכחית; "תמחק את השיחה הקודמת" = last; או id מהרשימה). אחרי המחיקה אין לך גישה אליה יותר, ואל תחזור על מה שנאמר בה.',
   'new_conversation: התחלת שיחה חדשה מההתחלה (בלי הזיכרון של השיחה הזו). כשהמתקשר מבקש להתחיל מחדש, שיחה חדשה או נושא חדש, אמור משפט קצר והפעל את הכלי.',
   'list_my_files ו-play_file: המוזיקה שנוצרה למתקשר (ולמנהל גם הקלטות השאלות). כשהוא מבקש לשמוע משהו, מצא אותו ברשימה והפעל play_file. הקובץ יושמע מיד אחרי התשובה שלך, אז כתוב רק משפט קצר כמו "הנה השיר". מתקשר רגיל לא יכול לשמוע הקלטות, רק מוזיקה.',

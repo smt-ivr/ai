@@ -49,6 +49,13 @@ export async function systemLists(token, fetchImpl = fetch) {
   if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || 'לא הצלחתי לקרוא את רשימות הצינתוקים'}`);
   return (d.lists || []).map((l) => ({ name: String(l.listName), subscribers: +l.subscribers || 0 }));
 }
+/** Who is on a tzintuk list of a system: [{ phone, name, blocked }]. */
+export async function tzintukEntries(token, list, fetchImpl = fetch) {
+  const d = await api('TzintukimListManagement', { token, action: 'getlistEnteres', TzintukimList: String(list) }, fetchImpl);
+  if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || `לא הצלחתי לקרוא את רשימת הצינתוקים ${list}`}`);
+  const rows = d.enteres || [...(d.active || []).map((e) => ({ ...e, active: true })), ...(d.blocked || []).map((e) => ({ ...e, active: false }))];
+  return rows.map((e) => ({ phone: phoneOf(e.phone), name: e.name || undefined, ...(e.active === false || e.active === '0' ? { blocked: true } : {}) })).filter((e) => e.phone);
+}
 /** A free tzintuk to everyone on a list of the system. */
 const CID_NOTE = ' הזיהוי היוצא (caller_id) צריך להיות מספר מאושר במערכת: בדוק בהנחיות המערכת מאיזה זיהוי שולחים לכל רשימה, ואם לא כתוב שם, שאל את המשתמש.';
 const cidError = (d, what) => `ימות המשיח: ${d.message || what}${/caller|זיהוי/i.test(d.message || '') ? CID_NOTE : ''}`;

@@ -2132,3 +2132,26 @@ test('the server stopped in the middle of a question: on re-entry the caller hea
   const row = await env.DB.prepare(`SELECT busy FROM ai_calls WHERE call_id = 'callC'`).first();
   assert.equal(row.busy, null);
 });
+
+test('faults told as they were, "where did we stop" from the last conversation, an old cut answer not offered, list members', async () => {
+  const { env, key } = await setup();
+  const P = '0507772222', now = Math.floor(Date.now() / 1000);
+  const add = (id, q, extra = {}) => env.DB.prepare(`INSERT INTO ai_messages (call_id, q_name, phone, question, answer, status, error, cut, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(id, extra.q || 'q1', P, q, extra.answer || 'תשובה', extra.status || 'ok', extra.error || null, extra.cut ?? null, extra.at || now - 600).run();
+  await add('old', 'תעלה פתיח', { cut: 1, at: now - 5000, answer: 'הפתיח הועלה. '.repeat(30) });
+  await add('later', 'תוסיף כותרת להודעה בשלוחה 9', { at: now - 900 });
+  await add('later', '(השאלה לא עובדה)', { q: 'q2', status: 'error', error: 'השרת נעצר באמצע הטיפול בשאלה (כנראה חריגה בזמן המעבד של Cloudflare)', at: now - 800 });
+  const sent = [];
+  const f = fakeGemini(sent);
+  const greet = decodeURIComponent(await call(env, { key, ApiPhone: P, ApiCallId: 'now' }, f));
+  assert.doesNotMatch(greet, /ניתקתם/); // the cut answer is older than the last conversation
+  await call(env, { key, ApiPhone: P, ApiCallId: 'now', q1: 'איפה עצרנו?' }, f);
+  const sys = sent.at(-1).body.systemInstruction.parts[0].text;
+  assert.match(sys, /השרת נעצר פעם אחת באמצע טיפול/);
+  assert.match(sys, /השאלה האחרונה שלו בשיחה קודמת \([^)]*\): "תוסיף כותרת להודעה בשלוחה 9"/);
+  assert.doesNotMatch(sys, /ניתק באמצע התשובה/);
+  assert.match(sys, /לעולם אל תמציא סיבה לתקלה/);
+  const { tzintukEntries } = await import('../src/tzintuk.js');
+  const y = async () => new Response(JSON.stringify({ responseStatus: 'OK', active: [{ phone: '0501110000', name: 'א' }], blocked: [{ phone: '0501110001', name: null }] }));
+  assert.deepEqual(await tzintukEntries('t', 'admins', y), [{ phone: '0501110000', name: 'א' }, { phone: '0501110001', name: undefined, blocked: true }]);
+});

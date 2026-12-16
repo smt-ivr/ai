@@ -165,9 +165,10 @@ async function start(c) {
   if (reg === true) lines.unshift('נרשמתם לצינתוקים. כשהעבודה תסתיים תקבלו צינתוק');
   else if (reg === false) lines.unshift('ההרשמה לצינתוקים לא הושלמה, ולכן לא אוכל לצנתק לכם');
   for (const t of await untold(c.env, c.phone).catch(() => [])) lines.unshift(`שלחתי לכם צינתוק: ${t.summary}`);
-  const cut = rules.offerCut ? await first(c.env, `SELECT id, question FROM ai_messages WHERE phone = ? AND cut = 1 AND at > ? ORDER BY id DESC LIMIT 1`, c.phone, nowSec() - 86400).catch(() => null) : null;
+  const cut = rules.offerCut ? await first(c.env, `SELECT m.id, m.question FROM ai_messages m WHERE m.phone = ? AND m.cut = 1 AND m.at > ? AND NOT EXISTS (SELECT 1 FROM ai_messages l WHERE l.phone = m.phone AND l.id > m.id AND l.status = 'ok') ORDER BY m.id DESC LIMIT 1`, c.phone, nowSec() - 86400).catch(() => null) : null;
+  if (rules.offerCut) await run(c.env, `UPDATE ai_messages SET cut = 3 WHERE phone = ? AND cut = 1`, c.phone).catch(() => {}); // older ones are not offered
   if (cut) {
-    await run(c.env, `UPDATE ai_messages SET cut = 2 WHERE phone = ? AND cut = 1`, c.phone);
+    await run(c.env, `UPDATE ai_messages SET cut = 2 WHERE id = ?`, cut.id);
     lines.unshift(`בשיחה הקודמת ניתקתם לפני ששמעתם את כל התשובה על ${shorten(cut.question, 60)}. אם תרצו לשמוע אותה, בקשו זאת`);
   }
   for (const a of await untoldAnswers(c.env, c.phone).catch(() => [])) lines.unshift(`${cfg.adminName || 'המנהל'} ענה לפנייה שלכם בנושא ${a.subject}: ${a.answer}`);
@@ -305,7 +306,13 @@ async function callerInfo(c) {
   if (rings.length) lines.push(`צינתוקים שביקש (השרת מטפל בהם; אל תחזור עליהם אלא אם הוא שואל): ${rings.map((r) => `${hhmm(r.at)} ${{ waiting: `ממתין לסיום העבודה (${r.what || ''})`, sent: `נשלח ב-${hhmm(r.sent_at || r.at)} (${r.summary})${toldNote(r)}`, register: 'ממתין להרשמה', failed: `לא נשלח (${r.summary || 'לא נרשם'})` }[r.status] || r.status}`).join(' | ')}.`);
   const answers = await all(env, `SELECT subject, answer FROM ai_reports WHERE phone = ? AND answer IS NOT NULL AND told = 1 AND answer_at > ? ORDER BY id DESC LIMIT 2`, phone, nowSec() - 86400).catch(() => []);
   if (answers.length) lines.push(`תשובות מהמנהל שהוא שמע בפתיחה או קיבל במייל (לשאלות המשך): ${answers.map((a) => `"${a.subject}": ${a.answer}`).join(' | ')}`);
-  const cut = rules.offerCut ? await first(env, `SELECT question, answer FROM ai_messages WHERE phone = ? AND cut = 2 AND at > ? ORDER BY id DESC LIMIT 1`, phone, nowSec() - 86400).catch(() => null) : null;
+  const cut = rules.offerCut ? await first(env, `SELECT m.question, m.answer FROM ai_messages m WHERE m.phone = ? AND m.cut = 2 AND m.at > ? AND NOT EXISTS (SELECT 1 FROM ai_messages l WHERE l.phone = m.phone AND l.id > m.id AND l.status = 'ok' AND l.call_id != ?) ORDER BY m.id DESC LIMIT 1`, phone, nowSec() - 86400, c.callId).catch(() => null) : null;
+  // the server stopped mid-question lately: the AI says so plainly instead of guessing a cause
+  const crashes = await all(env, `SELECT at FROM ai_messages WHERE phone = ? AND status = 'error' AND error LIKE '%נעצר באמצע%' AND at > ? ORDER BY id DESC`, phone, nowSec() - 3 * 3600).catch(() => []);
+  if (crashes.length) lines.push(`בשעות האחרונות השרת נעצר ${crashes.length === 1 ? 'פעם אחת' : `${crashes.length} פעמים`} באמצע טיפול בשאלות שלו (האחרונה ב-${hhmm(crashes[0].at)}): תקלה טכנית בשרת, והשאלות האלה לא בוצעו. אם הוא שואל מה הייתה התקלה, אמור בדיוק את זה, בלי להוסיף סיבה אחרת ובלי לומר שמישהו תיקן משהו.`);
+  // the last earlier conversation, so "where did we stop" is not guessed
+  const prev = await first(env, `SELECT question, at FROM ai_messages WHERE phone = ? AND status = 'ok' AND call_id != ? AND COALESCE(hidden, 0) = 0 AND at > ? ORDER BY id DESC LIMIT 1`, phone, c.callId, nowSec() - 86400).catch(() => null);
+  if (prev) lines.push(`השאלה האחרונה שלו בשיחה קודמת (${hhmm(prev.at)}): "${shorten(prev.question, 160)}". אם הוא אומר "איפה עצרנו" או "נמשיך", זה הנושא; לפרטים הפעל resume_conversation.`);
   if (cut) lines.push(`בשיחה הקודמת הוא ניתק באמצע התשובה (ובפתיחת השיחה הוצע לו לשמוע אותה). השאלה: "${shorten(cut.question, 300)}". התשובה המלאה: "${shorten(cut.answer, 1500)}". אם הוא מבקש לשמוע אותה, אמור אותה שוב במלואה.`);
   if (rules.admin) {
     const open = await listReports(env, { status: 'open', limit: 50 });
