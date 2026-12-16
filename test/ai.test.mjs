@@ -2232,3 +2232,12 @@ test('background work: on the line -> told at the next answer; hung up and on th
   assert.deepEqual(acts, ['retry', 'ack']);
   assert.equal((await env.DB.prepare(`SELECT status FROM ai_bg WHERE id = ?`).bind(id).first()).status, 'done');
 });
+
+test('a partial update of a phone keeps everything it does not send', async () => {
+  const { env } = await setup();
+  const token = await loginToken(env);
+  await admin(env, 'PUT', 'phones/0507774444', { name: 'לקוח', status: 'allowed', max_q: 0, per_call: 100, instructions: 'הנחיה', instr_mode: 'replace', music_per_day: 0, topics: 'נושא', offer_cut: true }, token);
+  await admin(env, 'PUT', 'phones/0507774444', { can_download: true }, token);
+  const r = await env.DB.prepare(`SELECT * FROM ai_phones WHERE phone = '0507774444'`).first();
+  assert.deepEqual([r.name, r.status, r.max_q, r.per_call, r.instructions, r.instr_mode, r.music_per_day, r.topics, r.offer_cut, r.can_download], ['לקוח', 'allowed', 0, 100, 'הנחיה', 'replace', 0, 'נושא', 1, 1]);
+});

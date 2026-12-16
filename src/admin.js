@@ -523,7 +523,14 @@ const ROUTES = [
   }],
   ['PUT', /^phones\/([^/]+)$/, async (env, req, url, m) => {
     const phone = phoneParam(m[1]);
-    const b = await body(req);
+    const old0 = await getPhone(env, phone);
+    // a field the request does not send keeps its value (a partial update never wipes the rest)
+    const sent = await body(req);
+    const b = { ...sent };
+    if (old0) {
+      for (const k of ['name', 'status', 'max_q', 'per', 'per_call', 'instructions', 'instr_mode', 'group_id', 'music_per_day', 'topics']) if (!(k in sent)) b[k] = old0[k];
+      for (const k of ['say_remaining', 'allow_service', 'offer_cut']) if (!(k in sent)) b[k] = old0[k] == null ? null : !!old0[k];
+    }
     const status = ['default', 'allowed', 'blocked'].includes(b.status) ? b.status : 'default';
     const per = b.per ? String(b.per) : null;
     if (per && !perOk(per)) throw new HttpError(400, 'תקופה לא תקינה');
