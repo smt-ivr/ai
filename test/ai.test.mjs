@@ -2299,7 +2299,7 @@ test('songs: a Drive folder is indexed and found by name; Drive files download; 
   assert.ok(exp.some((e) => e.site === 'blocked.example' && e.fail >= 1));
   // the search: our sources first, with what was learned (no web here)
   const sr = await fns.run('find_song', { action: 'search', query: 'מחרוזת חופה', web: false });
-  assert.equal(sr.in_our_sources[0].name, 'מחרוזת חופה.mp3');
+  assert.equal(sr.option_from_our_folders[0].name, 'מחרוזת חופה.mp3');
   assert.ok(sr.experience.some((x) => /blocked\.example: 0 הצליחו/.test(x)));
   // the tab shows sources, experience and the log; a source counts its downloads
   const tab = (await admin(env, 'GET', 'songs', null, token)).data;

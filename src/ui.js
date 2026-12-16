@@ -1016,7 +1016,7 @@ async function viewSongs() {
   const main = $('#main');
   const okN = r.log.filter((x) => x.action === 'download' && x.ok).length, badN = r.log.filter((x) => x.action === 'download' && !x.ok).length;
   const files = r.sources.reduce((a, x) => a + (x.files || 0), 0);
-  main.innerHTML = '<div class="note-box info">' + ic('info') + '<div>מכאן ה-AI מוריד שירים למי שיש לו הרשאה (בכרטיס הלקוח: "מותר לחפש ולהוריד שירים מהרשת"). הוא מחפש קודם במקורות שכאן (תיקיות וקבצים בדרייב, אתרים), ואחר כך ברשת, ולומד מכל ניסיון איזה אתר עובד. תיקיית דרייב צריכה להיות משותפת ל"כל מי שיש לו את הקישור".</div></div>' +
+  main.innerHTML = '<div class="note-box info">' + ic('info') + '<div>מכאן ה-AI מוריד שירים למי שיש לו הרשאה (בכרטיס הלקוח: "מותר לחפש ולהוריד שירים מהרשת"). הוא מחפש ברשת, והתיקיות שכאן (דרייב) הן אפשרות נוספת: כשיש בהן שיר מתאים הוא מציע גם אותו, בלי עדיפות קבועה. הוא לומד מכל ניסיון איזה אתר עובד. תיקיית דרייב צריכה להיות משותפת ל"כל מי שיש לו את הקישור".</div></div>' +
     '<div class="stats">' +
     '<div class="stat"><div class="ico t-accent">' + ic('folder') + '</div><div><b>' + num(r.sources.length) + '</b><span>מקורות</span></div></div>' +
     '<div class="stat"><div class="ico t-gold">' + ic('down') + '</div><div><b>' + num(files) + '</b><span>שירים במקורות</span></div></div>' +
@@ -1028,7 +1028,7 @@ async function viewSongs() {
       '<label class="f">מה יש שם, ומתי להשתמש בו (ה-AI רואה את זה)<input id="sgNote" placeholder="למשל: מוזיקה חסידית בלי זכויות, טובה לרקע"></label>' +
       '<div class="row" style="gap:8px;margin-top:10px"><button class="btn primary" id="sgAdd">' + ic('plus') + ' הוספה</button><button class="btn ghost" id="sgTry">' + ic('search') + ' בדיקה בלי לשמור</button></div>' +
       '<div id="sgOut"></div></div></div>' +
-    '<div class="card"><div class="card-h"><h3>' + ic('folder') + ' המקורות</h3></div>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('folder') + ' תיקיות ואתרים (אפשרויות נוספות)</h3></div>' +
       (r.sources.length ? '<div class="table-wrap"><table><thead><tr><th>מקור</th><th>סוג</th><th>שירים</th><th>הצליחו / נכשלו</th><th class="hide-sm">תקלה אחרונה</th><th></th></tr></thead><tbody>' +
         r.sources.map((x) => {
           const k = SRC_KIND[x.kind] || [x.kind, ''];
