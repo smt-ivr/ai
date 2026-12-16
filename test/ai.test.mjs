@@ -384,8 +384,17 @@ test('a regular caller cannot list or play someone else\'s files; an admin can',
   assert.ok(!user.declarations.some((d) => ['set_phone', 'set_settings', 'set_service', 'get_account'].includes(d.name)));
   const adm = callFunctions(env, { cfg, admin: true, phone: '0509990000' });
   assert.equal((await adm.run('list_my_files', { phone: '0501111000' })).recordings[0].question, 'של אחר');
-  await adm.run('play_file', { type: 'recording', id });
+  await assert.rejects(() => adm.run('play_file', { type: 'recording', id }), /שייך למתקשר אחר/); // a wrong number never plays someone else's
+  await adm.run('play_file', { type: 'recording', id, other: true }); // only when asked on purpose
   assert.deepEqual(adm.state.play, ['/aiq/o_1']);
+  // a material plays as a material (lib:N), the caller's own only
+  const { addMaterial } = await import('../src/files.js');
+  const mine = await addMaterial(env, { phone: '0509990000', kind: 'audio', name: 'שיר', path: '/aiq/web_mine' });
+  const theirs = await addMaterial(env, { phone: '0501111000', kind: 'audio', name: 'הקלטה', path: '/aiq/web_theirs' });
+  await adm.run('play_file', { type: 'material', id: mine });
+  await assert.rejects(() => adm.run('play_file', { type: 'material', id: theirs }), /שייך למתקשר אחר/);
+  await assert.rejects(() => user.run('play_file', { type: 'material', id: mine }), /לא נמצא/);
+  assert.deepEqual(adm.state.play, ['/aiq/o_1', '/aiq/web_mine']);
 });
 
 test('groups: settings for members, a member own setting wins, and a shared limit for the whole group', async () => {

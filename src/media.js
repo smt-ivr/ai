@@ -25,22 +25,36 @@ export async function listFiles(env, phone, { recordings = false } = {}) {
 }
 
 /** The path to play a file, if it belongs to the phone (any phone for an admin). */
-export async function filePath(env, { type, id, phone, admin }) {
+export async function filePath(env, { type, id, phone, admin, other = false }) {
+  // another caller's file is played only to the admin, and only when he asked for someone else's on purpose:
+  // a wrong number must never play another person's recording
+  const notMine = (owner) => owner !== phone && !(admin && other);
+  const ofOther = 'הקובץ במספר הזה שייך למתקשר אחר, ולכן לא הושמע. בדוק את המספר הנכון (חומר הוא material עם המספר שאחרי lib:, הקלטה היא take). רק כשהמנהל ביקש במפורש הקלטה של מישהו אחר: other=true';
+  if (type === 'material') {
+    const m = await first(env, `SELECT * FROM ai_library WHERE id = ?`, Number(String(id).replace(/^lib:/i, '')));
+    if (!m) throw new Error('החומר לא נמצא');
+    if (notMine(m.phone)) throw new Error(admin ? ofOther : 'החומר לא נמצא');
+    if (m.kind === 'text' || !m.path) throw new Error('זה חומר טקסט, אין מה להשמיע');
+    return m.path;
+  }
   if (type === 'take') {
     const t = await first(env, `SELECT * FROM ai_takes WHERE id = ?`, Number(id));
-    if (!t || (!admin && t.phone !== phone)) throw new Error('ההקלטה לא נמצאה');
+    if (!t) throw new Error('ההקלטה לא נמצאה');
+    if (notMine(t.phone)) throw new Error(admin ? ofOther : 'ההקלטה לא נמצאה');
     return t.path;
   }
   if (type !== 'music' && !admin) throw new Error('אין הרשאה: הקלטות אפשר לשמוע רק מטלפון של מנהל. מתקשר רגיל יכול לשמוע רק את המוזיקה שלו');
   if (type === 'music') {
     const m = await first(env, `SELECT * FROM ai_media WHERE id = ?`, Number(id));
-    if (!m || (!admin && m.phone !== phone)) throw new Error('הקובץ לא נמצא');
+    if (!m) throw new Error('הקובץ לא נמצא');
+    if (notMine(m.phone)) throw new Error(admin ? ofOther : 'הקובץ לא נמצא');
     if (m.status === 'pending') throw new Error('המוזיקה עדיין בהכנה. אפשר לבקש אותה שוב בעוד דקה');
     if (m.status !== 'ready') throw new Error(`יצירת המוזיקה נכשלה: ${m.error || ''}`);
     return playPath(m.path);
   }
   const r = await first(env, `SELECT phone, rec FROM ai_messages WHERE id = ?`, Number(id));
-  if (!r?.rec || (!admin && r.phone !== phone)) throw new Error('ההקלטה לא נמצאה');
+  if (!r?.rec) throw new Error('ההקלטה לא נמצאה');
+  if (notMine(r.phone)) throw new Error(ofOther);
   return playPath(r.rec);
 }
 
