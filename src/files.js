@@ -494,25 +494,25 @@ export async function saveMailTakes(env, { phone, msgId, attachments, fetchImpl 
 // ------------------------------------------------------------------ songs from the web (src/songs.js)
 /** Downloads a song (a file found by locateSong) into the client's materials. */
 export async function downloadWebAudio(env, { phone, from, got = null, name = '', fetchImpl = fetch }) {
-  const { fetchSong, isAudio, logSong, siteOf } = await import('./songs.js');
+  const { fetchSong, isSong, isVideo, logSong, siteOf, MAX_VIDEO } = await import('./songs.js');
   const own = await yemotToken(env);
   if (!own) throw new Error('לא הוגדר חיבור לימות המשיח');
   const t0 = Date.now();
   try {
     const r = got || (await fetchSong(env, from, fetchImpl));
-    const { isVideo, NO_VIDEO } = await import('./songs.js');
-    if (isVideo(r)) throw new Error(NO_VIDEO);
-    if (!isAudio(r)) throw new Error('הקישור לא הוביל לקובץ שמע (אולי צריך להיכנס לאתר כדי להוריד)');
+    const video = isVideo(r);
+    if (video && r.bytes.length > MAX_VIDEO) throw new Error(`זה סרטון גדול מדי (${Math.round(r.bytes.length / 1048576)}MB, סרטון עד ${MAX_VIDEO / 1048576}MB). עדיף לחפש את השיר כקובץ שמע`);
+    if (!isSong(r)) throw new Error('הקישור לא הוביל לקובץ שמע (אולי צריך להיכנס לאתר כדי להוריד)');
     const real = r.fname || decodeURIComponent(String(r.url || from).split('#').pop().split('/').filter(Boolean).pop()?.split('?')[0] || '');
     const file = (/\.\w{2,4}$/.test(real) ? real : '').slice(0, 80);
     const title = String(name || '').trim() || (file ? file.replace(/\.\w{2,4}$/, '') : 'שיר מהרשת');
     const key = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    const path = await upload(own, `/aiq/web_${key}`, r.bytes, fetchImpl, r.type && !/octet|binary/.test(r.type) ? r.type.split(';')[0] : 'audio/mpeg', file || 'song.mp3', Math.max(20000, Math.ceil(r.bytes.length / 1e6) * 4000));
+    const path = await upload(own, `/aiq/web_${key}`, r.bytes, fetchImpl, r.type && !/octet|binary/.test(r.type) ? r.type.split(';')[0] : 'audio/mpeg', file || (video ? (/mp2t/.test(r.type) ? 'video.ts' : 'video.mp4') : 'song.mp3'), Math.max(20000, Math.ceil(r.bytes.length / 1e6) * 4000));
     const take = await saveTake(env, { phone, callId: `web:${key}`, qName: 'a1', path, material: false });
     const site = siteOf(from);
-    const id = await addMaterial(env, { phone, kind: 'audio', name: title, origin: 'web', path, ref: `take:${take}`, note: `הורד מהאתר ${site}: ${from}`.slice(0, 500) });
+    const id = await addMaterial(env, { phone, kind: 'audio', name: title, origin: 'web', path, ref: `take:${take}`, note: `הורד מהאתר ${site}${video ? ' (מסרטון: נשמר רק השמע)' : ''}: ${from}`.slice(0, 500) });
     await logSong(env, { phone, action: 'download', query: title, url: from, ok: true, detail: `lib:${id}, ${Math.round(r.bytes.length / 104857.6) / 10}MB`, ms: Date.now() - t0 });
-    return { saved: true, material: `lib:${id}`, name: title, site, from, mb: Math.round(r.bytes.length / 104857.6) / 10 };
+    return { saved: true, material: `lib:${id}`, name: title, site, from, mb: Math.round(r.bytes.length / 104857.6) / 10, ...(video ? { from_video: true } : {}) };
   } catch (e) {
     await logSong(env, { phone, action: 'download', query: name, url: from, ok: false, detail: String(e?.message || e), ms: Date.now() - t0 });
     throw e;

@@ -2415,20 +2415,22 @@ test('the sweep: work that never started is sent again once; stuck work ends as 
   delete env.JOBS; delete env.SLOW;
 });
 
-test('songs only: a clip, a film or a video site is never downloaded', async () => {
+test('songs: audio first; a small video is taken (its sound only), a big one is not', async () => {
   const S = await import('../src/songs.js');
-  await assert.rejects(S.locateSong({}, 'https://www.youtube.com/watch?v=abc'), /סרטון/);
-  await assert.rejects(S.locateSong({}, 'https://dl.example/Bonei-Olam-Wonder-Child.mp4?dl=1'), /סרטון/);
   const mp4 = new Uint8Array(64); mp4.set([0, 0, 0, 32, 102, 116, 121, 112, 105, 115, 111, 109]); // ftyp isom
   const m4a = new Uint8Array(64); m4a.set([0, 0, 0, 32, 102, 116, 121, 112, 77, 52, 65, 32]); // ftyp M4A
   assert.ok(S.isVideo({ bytes: mp4, type: 'application/octet-stream' }));
   assert.ok(!S.isAudio({ bytes: mp4, type: 'application/octet-stream', url: 'https://x/a' }));
+  assert.ok(S.isSong({ bytes: mp4, type: 'video/mp4', url: 'https://x/a.mp4' }));
   assert.ok(S.isAudio({ bytes: m4a, type: 'audio/mp4', url: 'https://x/a.m4a' }));
-  assert.ok(S.isVideo({ bytes: new Uint8Array(4), type: 'video/mp4' }));
-  assert.deepEqual(S.audioLinks('<a href="https://x/a.mp3">a</a><a href="https://youtu.be/x.mp3">b</a><source src="https://x/clip.mp4">', 'https://x/'), ['https://x/a.mp3']);
-  // a file that turns out to be a film is not saved
+  assert.deepEqual(S.audioLinks('<source src="https://x/clip.mp4"><a href="https://x/a.mp3">a</a>', 'https://x/'), ['https://x/a.mp3', 'https://x/clip.mp4']);
+  assert.equal((await S.locateSong({}, 'https://dl.example/Clip.mp4?dl=1')).video, true);
   const { env } = await setup();
   await putSetting(env, 'yemot_token', 'own:pw');
+  const y = fakeYemot();
   const { downloadWebAudio } = await import('../src/files.js');
-  await assert.rejects(downloadWebAudio(env, { phone: '0501234000', from: 'https://x/song', got: { bytes: mp4, type: 'application/octet-stream', url: 'https://x/song' } }), /סרטון/);
+  const small = await downloadWebAudio(env, { phone: '0501234000', from: 'https://x/clip.mp4', got: { bytes: mp4, type: 'video/mp4', url: 'https://x/clip.mp4' }, fetchImpl: y.fetchImpl });
+  assert.equal(small.from_video, true);
+  const big = new Uint8Array(S.MAX_VIDEO + 10); big.set(mp4);
+  await assert.rejects(downloadWebAudio(env, { phone: '0501234000', from: 'https://x/film.mp4', got: { bytes: big, type: 'video/mp4', url: 'https://x/film.mp4' }, fetchImpl: y.fetchImpl }), /סרטון גדול מדי/);
 });

@@ -64,7 +64,7 @@ async function doWork(env, row, p, fetchImpl) {
       from = at.from; name = name || at.name;
     }
     const r = await downloadWebAudio(env, { phone: row.phone, from, name, fetchImpl });
-    return `השיר "${r.name}" הורד מהאתר ${r.site} ונשמר בחומרים (${r.material})`;
+    return `השיר "${r.name}" הורד מהאתר ${r.site}${r.from_video ? ' (מסרטון, נשמר רק השמע)' : ''} ונשמר בחומרים (${r.material})`;
   }
   if (row.kind === 'index') {
     const { indexSource } = await import('./songs.js');

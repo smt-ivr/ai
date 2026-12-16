@@ -10,6 +10,7 @@
 import { all, first, nowSec, run } from './data.js';
 
 export const AUDIO_EXT = /\.(mp3|wav|m4a|ogg|oga|aac|flac|opus|wma)(\?|#|$)/i;
+export const MAX_VIDEO = 30 * 1024 * 1024; // a video is taken only when small: Yemot turns it into audio
 export const MAX_SONG = 45 * 1024 * 1024; // the file and its copy for the upload stay within the 128MB of memory
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', 'Accept-Language': 'he-IL,he;q=0.9,en;q=0.8' };
 
@@ -75,13 +76,15 @@ export async function driveFolder(id, fetchImpl = fetch, { maxDepth = 10, limit 
 }
 
 // ------------------------------------------------------------------ pages and files
-async function fetchCapped(url, fetchImpl) {
+async function fetchCapped(url, fetchImpl, max = MAX_SONG) {
   const res = await fetchImpl(url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(60000) });
   if (!res.ok) { const e = new Error(`האתר החזיר ${res.status}${res.status === 403 ? ' (חוסם גישה אוטומטית)' : ''}`); e.status = res.status; throw e; }
   const len = +(res.headers.get('content-length') || 0);
-  if (len > MAX_SONG) throw new Error(`הקובץ גדול מדי (${Math.round(len / 1048576)}MB, עד ${MAX_SONG / 1048576}MB)`);
+  const vid = /^video\//i.test(res.headers.get('content-type') || '') || VIDEO_EXT.test(url);
+  if (vid) max = Math.min(max, MAX_VIDEO);
+  if (len > max) throw new Error(vid ? `זה סרטון גדול מדי (${Math.round(len / 1048576)}MB, סרטון עד ${MAX_VIDEO / 1048576}MB). עדיף לחפש את השיר כקובץ שמע` : `הקובץ גדול מדי (${Math.round(len / 1048576)}MB, עד ${max / 1048576}MB)`);
   const bytes = new Uint8Array(await res.arrayBuffer());
-  if (bytes.length > MAX_SONG) throw new Error(`הקובץ גדול מדי (עד ${MAX_SONG / 1048576}MB)`);
+  if (bytes.length > max) throw new Error(vid ? `זה סרטון גדול מדי (סרטון עד ${MAX_VIDEO / 1048576}MB). עדיף לחפש את השיר כקובץ שמע` : `הקובץ גדול מדי (עד ${max / 1048576}MB)`);
   const cd = res.headers.get('content-disposition') || '';
   const fname = /filename\*=UTF-8''([^;]+)/i.exec(cd)?.[1] || /filename="?([^";]+)"?/i.exec(cd)?.[1] || '';
   return { bytes, type: String(res.headers.get('content-type') || '').toLowerCase(), url: res.url || url, fname: fname ? decodeURIComponent(fname) : '' };
@@ -101,7 +104,6 @@ export async function fetchStream(url, fetchImpl = fetch) {
   let { t, u } = await text(url);
   if (!/#EXTM3U/.test(t)) throw new Error('הכתובת אינה רשימת השמעה של זרם');
   if (/#EXT-X-STREAM-INF/.test(t)) { // a master playlist: the first quality
-    if (/RESOLUTION=|avc1|hvc1|hev1/i.test(t)) throw new Error(NO_VIDEO);
     const v = t.split(/\r?\n/).find((l) => l.trim() && !l.startsWith('#'));
     if (!v) throw new Error('ברשימת ההשמעה אין זרם');
     ({ t, u } = await text(new URL(v.trim(), u).href));
@@ -117,18 +119,16 @@ export async function fetchStream(url, fetchImpl = fetch) {
     if (!r.ok) throw new Error(`קטע מהשיר לא ירד (${r.status})`);
     const b = new Uint8Array(await r.arrayBuffer());
     size += b.length;
-    if (size > MAX_SONG) throw new Error(`השיר גדול מדי (עד ${MAX_SONG / 1048576}MB)`);
+    if (size > (/\.(ts|m4s|mp4)(\?|$)/i.test(pieces[0]) ? MAX_VIDEO : MAX_SONG)) throw new Error(`השיר גדול מדי (עד ${(/\.(ts|m4s|mp4)(\?|$)/i.test(pieces[0]) ? MAX_VIDEO : MAX_SONG) / 1048576}MB)`);
     parts.push(b);
   }
   const bytes = new Uint8Array(size); let at = 0;
   for (const b of parts) { bytes.set(b, at); at += b.length; }
-  if (/\.(ts|m4s|mp4)(\?|$)/i.test(pieces[0]) || /RESOLUTION=|avc1|hvc1/i.test(t)) throw new Error(NO_VIDEO);
-  const ts = false;
+  const ts = /\.(ts|m4s|mp4)(\?|$)/i.test(pieces[0]);
   return { bytes, type: ts ? 'video/mp2t' : 'audio/aac', url, fname: ts ? 'song.ts' : 'song.aac', pieces: pieces.length };
 }
 
 /** Video (clips, films) is never downloaded: by address, by type, or by what the file really is. */
-export const NO_VIDEO = 'זה סרטון או קליפ (וידאו). מורידים רק שירים (קבצי שמע), לעולם לא סרטונים, קליפים או סרטים';
 export const VIDEO_EXT = /\.(mp4|m4v|mkv|webm|avi|mov|wmv|flv|3gp|mpg|mpeg|ts|m2ts|vob)(\?|#|$)/i;
 export const VIDEO_SITE = /(^|\.)(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|facebook\.com|instagram\.com|rumble\.com)$/i;
 export function isVideo(r) {
@@ -144,6 +144,8 @@ export function isVideo(r) {
   return false;
 }
 export const isAudio = (r) => !isVideo(r) && (/^audio\/|application\/octet-stream|binary/.test(r.type) || (AUDIO_EXT.test(r.url) && !/html/.test(r.type)));
+/** Something to save as a song: audio, or a small video (Yemot keeps only its sound). */
+export const isSong = (r) => isAudio(r) || (isVideo(r) && (r.bytes?.length || 0) <= MAX_VIDEO);
 const blocked = (e) => [401, 403, 429, 503].includes(e?.status) || /challenge|cloudflare|captcha/i.test(String(e?.message || ''));
 
 /** The audio files a page links to or embeds, the likely ones first. */
@@ -154,9 +156,10 @@ export function audioLinks(html, base) {
   for (const m of html.matchAll(/\b(?:href|src|data-src|data-url|data-file|data-audio|content)\s*=\s*["']([^"']+)["']/gi)) if (AUDIO_EXT.test(m[1])) add(m[1]);
   for (const m of html.matchAll(/https?:\\?\/\\?\/[^"'\s<>]+?\.(?:mp3|m4a|ogg|wav)\b[^"'\s<>]*/gi)) add(m[0].replace(/\\\//g, '/'));
   for (const m of html.matchAll(/https?:\\?\/\\?\/[^"'\s<>]+?\.m3u8\b[^"'\s<>]*/gi)) add(m[0].replace(/\\\//g, '/'));
+  for (const m of html.matchAll(/\b(?:href|src|data-src|data-url|data-file|data-video|content)\s*=\s*["']([^"']+)["']/gi)) if (VIDEO_EXT.test(m[1]) && !/\.ts(\?|$)/i.test(m[1])) add(m[1]);
   for (const m of html.matchAll(/https?:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^"'\s<>]*id=)[\w-]{10,}/gi)) add(m[0]);
-  for (const u of [...found]) if (VIDEO_EXT.test(u) || VIDEO_SITE.test(siteOf(u))) found.delete(u);
-  return [...found].sort((a, b) => (/\.mp3/i.test(b) ? 1 : 0) - (/\.mp3/i.test(a) ? 1 : 0)).slice(0, 25);
+  const rank = (u) => (/\.mp3/i.test(u) ? 0 : VIDEO_EXT.test(u) ? 2 : 1); // audio first, video last
+  return [...found].sort((a, b) => rank(a) - rank(b)).slice(0, 25);
 }
 
 /** The links of a page that may lead to a song (an album or song page), for going one step deeper. */
@@ -217,7 +220,6 @@ async function browserFile(env, url) {
  */
 export async function locateSong(env, url, { pick = 0, find = '', browser = true, fetchImpl = fetch } = {}) {
   if (!/^https?:\/\//i.test(String(url || ''))) throw new Error('צריך כתובת מלאה (https://...)');
-  if (VIDEO_SITE.test(siteOf(url)) || VIDEO_EXT.test(String(url).split('#')[0])) throw new Error(NO_VIDEO);
   const d = driveLink(url);
   if (d?.kind === 'file') return { from: driveFileUrl(d.id), drive: d.id };
   if (d?.kind === 'folder') {
@@ -234,11 +236,11 @@ export async function locateSong(env, url, { pick = 0, find = '', browser = true
     const files = (await driveFolder(d.id, fetchImpl)).filter((f) => AUDIO_EXT.test(f.name));
     return choose(files.map((f) => ({ url: driveFileUrl(f.id), name: `${f.folder}${f.name}` })), pick, url, 'בתיקייה');
   }
-  if (AUDIO_EXT.test(url)) return { from: String(url) };
+  if (AUDIO_EXT.test(url) || VIDEO_EXT.test(String(url).split('#')[0])) return { from: String(url), ...(VIDEO_EXT.test(String(url).split('#')[0]) ? { video: true } : {}) };
   let page, via = 'fetch';
   try {
     const r = await fetchCapped(String(url), fetchImpl);
-    if (isAudio(r)) return { from: r.url, got: r };
+    if (isSong(r)) return { from: r.url, got: r };
     if (!/html|text/.test(r.type)) throw new Error(`בכתובת הזו אין קובץ שמע (${r.type || 'סוג לא ידוע'})`);
     page = { html: new TextDecoder().decode(r.bytes), url: r.url, heard: [] };
     if (/cf-challenge|challenge-platform|Just a moment|captcha/i.test(page.html)) throw Object.assign(new Error('challenge'), { status: 403 });
@@ -277,7 +279,7 @@ function choose(files, pick, page, where) {
   if (!files.length) throw new Error(`${where} אין קבצי שמע`);
   if (files.length > 1 && !pick) return { choose: true, page, files: files.slice(0, 40).map((f, i) => ({ pick: i + 1, file: f.name })), note: `${where} יש כמה קבצים. אמור את השמות (או את המתאימים לבקשה) ושאל איזה להוריד, ואז הפעל שוב עם אותה כתובת ועם pick` };
   const f = files[Math.max(0, Math.min(files.length - 1, (Number(pick) || 1) - 1))];
-  return { from: f.url, name: String(f.name).split('/').pop().replace(/\.\w{2,4}$/, '') };
+  return { from: f.url, name: String(f.name).split('/').pop().replace(/\.\w{2,4}$/, ''), ...(VIDEO_EXT.test(f.url) ? { video: true, note: 'זה סרטון: נשמר ממנו רק השמע. אם יש את השיר כקובץ שמע, עדיף אותו' } : {}) };
 }
 
 /** The song's bytes: a plain request, Drive's download address, or the browser when the site refuses. */
