@@ -2432,7 +2432,7 @@ test('songs: audio first; a small video is taken (its sound only), a big one is 
   const small = await downloadWebAudio(env, { phone: '0501234000', from: 'https://x/clip.mp4', got: { bytes: mp4, type: 'video/mp4', url: 'https://x/clip.mp4' }, fetchImpl: y.fetchImpl });
   assert.equal(small.from_video, true);
   const big = new Uint8Array(S.MAX_VIDEO + 10); big.set(mp4);
-  await assert.rejects(downloadWebAudio(env, { phone: '0501234000', from: 'https://x/film.mp4', got: { bytes: big, type: 'video/mp4', url: 'https://x/film.mp4' }, fetchImpl: y.fetchImpl }), /סרטון גדול מדי/);
+  await assert.rejects(downloadWebAudio(env, { phone: '0501234000', from: 'https://x/film.mp4', got: { bytes: big, type: 'video/mp4', url: 'https://x/film.mp4' }, fetchImpl: y.fetchImpl }), /גדול מדי|לא הוביל/);
 });
 
 test('songs in our folders: an album is found by its folder name with its songs in order; a folder is browsed by its sub-folders', async () => {
@@ -2450,4 +2450,31 @@ test('songs in our folders: an album is found by its folder name with its songs 
   const b = await S.browseSource(env, src);
   assert.deepEqual(b.folders.map((f) => f.name), ['03 כסלו', '04 טבת']);
   assert.deepEqual((await S.browseSource(env, src, '03 כסלו/')).folders.map((f) => f.name), ['דודי קאליש - קול דודי']);
+});
+
+test('a big song (over 45MB) goes to Yemot as it arrives, with its exact length, never held whole', async () => {
+  const { env } = await setup();
+  await putSetting(env, 'yemot_token', 'own:pw');
+  const S = await import('../src/songs.js');
+  const size = S.MAX_SONG + 1000;
+  const chunk = new Uint8Array(1 << 20).fill(7);
+  const body = () => new ReadableStream({ start(c) { let left = size; while (left > 0) { const n = Math.min(left, chunk.length); c.enqueue(chunk.slice(0, n)); left -= n; } c.close(); } });
+  let sent = null;
+  const web = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('UploadFile')) {
+      const r = opts.body.getReader(); let n = 0, head = '';
+      for (;;) { const { done, value } = await r.read(); if (done) break; if (n < 2000) head += new TextDecoder().decode(value.slice(0, 2000)); n += value.length; }
+      sent = { n, len: +opts.headers['Content-Length'], head };
+      return new Response(JSON.stringify({ responseStatus: 'OK', path: 'ivr2:/aiq/web_x.wav' }));
+    }
+    if (u.startsWith('https://big.example/')) return new Response(body(), { headers: { 'content-type': 'audio/mpeg', 'content-length': String(size) } });
+    return new Response('{}');
+  };
+  const { downloadWebAudio } = await import('../src/files.js');
+  const r = await downloadWebAudio(env, { phone: '0501234111', from: 'https://big.example/album.mp3', name: 'גדול', fetchImpl: web });
+  assert.equal(r.saved, true);
+  assert.equal(sent.n, sent.len);
+  assert.ok(sent.n > size);
+  assert.match(sent.head, /name="convertAudio"/);
 });

@@ -10,7 +10,8 @@
 import { all, first, nowSec, run } from './data.js';
 
 export const AUDIO_EXT = /\.(mp3|wav|m4a|ogg|oga|aac|flac|opus|wma)(\?|#|$)/i;
-export const MAX_VIDEO = 30 * 1024 * 1024; // a video is taken only when small: Yemot turns it into audio
+export const MAX_VIDEO = 100 * 1024 * 1024; // a video up to this size is taken: Yemot turns it into audio
+export const MAX_BIG = 100 * 1024 * 1024; // above MAX_SONG a file is passed on to Yemot as it arrives, never held in memory
 export const MAX_SONG = 45 * 1024 * 1024; // the file and its copy for the upload stay within the 128MB of memory
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', 'Accept-Language': 'he-IL,he;q=0.9,en;q=0.8' };
 
@@ -76,15 +77,20 @@ export async function driveFolder(id, fetchImpl = fetch, { maxDepth = 10, limit 
 }
 
 // ------------------------------------------------------------------ pages and files
-async function fetchCapped(url, fetchImpl, max = MAX_SONG) {
-  const res = await fetchImpl(url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(60000) });
+async function fetchCapped(url, fetchImpl, max = MAX_SONG, { stream = false } = {}) {
+  const res = await fetchImpl(url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(stream ? 600000 : 60000) });
   if (!res.ok) { const e = new Error(`האתר החזיר ${res.status}${res.status === 403 ? ' (חוסם גישה אוטומטית)' : ''}`); e.status = res.status; throw e; }
   const len = +(res.headers.get('content-length') || 0);
   const vid = /^video\//i.test(res.headers.get('content-type') || '') || VIDEO_EXT.test(url);
-  if (vid) max = Math.min(max, MAX_VIDEO);
-  if (len > max) throw new Error(vid ? `זה סרטון גדול מדי (${Math.round(len / 1048576)}MB, סרטון עד ${MAX_VIDEO / 1048576}MB). עדיף לחפש את השיר כקובץ שמע` : `הקובץ גדול מדי (${Math.round(len / 1048576)}MB, עד ${max / 1048576}MB)`);
+  const cd0 = res.headers.get('content-disposition') || '';
+  const fname0 = /filename\*=UTF-8''([^;]+)/i.exec(cd0)?.[1] || /filename="?([^";]+)"?/i.exec(cd0)?.[1] || '';
+  // a big file of a known size: passed through to the upload as it arrives
+  if (stream && res.body && len > MAX_SONG && len <= MAX_BIG && !res.headers.get('content-encoding') && !/html|text/.test(res.headers.get('content-type') || '')) {
+    return { stream: res.body, length: len, type: String(res.headers.get('content-type') || '').toLowerCase(), url: res.url || url, fname: fname0 ? decodeURIComponent(fname0) : '', video: vid };
+  }
+  if (len > max) throw new Error(`הקובץ גדול מדי (${Math.round(len / 1048576)}MB, עד ${(stream ? MAX_BIG : max) / 1048576}MB)`);
   const bytes = new Uint8Array(await res.arrayBuffer());
-  if (bytes.length > max) throw new Error(vid ? `זה סרטון גדול מדי (סרטון עד ${MAX_VIDEO / 1048576}MB). עדיף לחפש את השיר כקובץ שמע` : `הקובץ גדול מדי (עד ${max / 1048576}MB)`);
+  if (bytes.length > max) throw new Error(`הקובץ גדול מדי (עד ${max / 1048576}MB)`);
   const cd = res.headers.get('content-disposition') || '';
   const fname = /filename\*=UTF-8''([^;]+)/i.exec(cd)?.[1] || /filename="?([^";]+)"?/i.exec(cd)?.[1] || '';
   return { bytes, type: String(res.headers.get('content-type') || '').toLowerCase(), url: res.url || url, fname: fname ? decodeURIComponent(fname) : '' };
@@ -286,12 +292,12 @@ function choose(files, pick, page, where) {
 export async function fetchSong(env, from, fetchImpl = fetch) {
   const d = driveLink(from);
   if (d?.kind === 'file') {
-    const r = await fetchCapped(driveDownload(d.id), fetchImpl);
+    const r = await fetchCapped(driveDownload(d.id), fetchImpl, MAX_SONG, { stream: true });
     if (/html/.test(r.type)) throw new Error('דרייב לא נתן להוריד את הקובץ (אולי הוא פרטי, או שעברה מכסת ההורדות שלו היום)');
     return { ...r, url: r.fname ? `${from}#${r.fname}` : from };
   }
   if (HLS.test(from)) return fetchStream(from, fetchImpl);
-  try { return await fetchCapped(from, fetchImpl); }
+  try { return await fetchCapped(from, fetchImpl, MAX_SONG, { stream: true }); }
   catch (e) { if (blocked(e) && env.BROWSER) return browserFile(env, from); throw e; }
 }
 

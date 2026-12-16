@@ -80,6 +80,45 @@ export async function upload(token, path, bytes, fetchImpl = fetch, mime = 'audi
   return saved && saved !== '/' ? saved : path;
 }
 
+/**
+ * Uploads a big file as it arrives (a stream of a known length), so it is never held in memory: the form is
+ * written around the stream by hand, with its exact length.
+ */
+export async function uploadStream(token, path, stream, length, fetchImpl = fetch, mime = 'audio/mpeg', filename = 'audio.mp3', timeoutMs = 600000) {
+  if (!token) throw new YemotError('לא הוגדר טוקן של ימות המשיח');
+  const b = `----ai${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  const enc = new TextEncoder();
+  const field = (k, v) => `--${b}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`;
+  const ext = /\.\w{2,5}$/.test(filename) ? filename.slice(filename.lastIndexOf('.')).toLowerCase() : '.mp3';
+  const pre = enc.encode(field('token', token) + field('path', `ivr2:${path}.wav`) + field('convertAudio', '1') + `--${b}\r\nContent-Disposition: form-data; name="file"; filename="audio${ext}"\r\nContent-Type: ${mime}\r\n\r\n`);
+  const post = enc.encode(`\r\n--${b}--\r\n`);
+  const total = pre.length + length + post.length;
+  const { readable, writable } = typeof FixedLengthStream === 'function' ? new FixedLengthStream(total) : new TransformStream();
+  const pump = (async () => {
+    const w = writable.getWriter();
+    try {
+      await w.write(pre);
+      const r = stream.getReader();
+      let got = 0;
+      for (;;) { const { done, value } = await r.read(); if (done) break; got += value.length; await w.write(value); }
+      if (got !== length) throw new YemotError(`הקובץ לא ירד עד הסוף (${got} מתוך ${length})`);
+      await w.write(post);
+      await w.close();
+    } catch (e) { await w.abort(e).catch(() => {}); throw e; }
+  })();
+  let res;
+  try {
+    [res] = await Promise.all([
+      fetchImpl(`${API}UploadFile`, { method: 'POST', headers: { 'Content-Type': `multipart/form-data; boundary=${b}`, 'Content-Length': String(total) }, body: readable, duplex: 'half', signal: AbortSignal.timeout(timeoutMs) }),
+      pump,
+    ]);
+  } catch (e) { throw e instanceof YemotError ? e : new YemotError(`ההעלאה לימות המשיח נכשלה: ${e?.message || e}`); }
+  const d = await res.json().catch(() => ({}));
+  if (d.responseStatus !== 'OK') throw new YemotError(`ההעלאה לימות המשיח נכשלה${d.message ? `: ${d.message}` : ''}`);
+  const saved = String(d.path || '').replace(/^ivr2?:?\/?/, '/').replace(/\.\w+$/, '');
+  return saved && saved !== '/' ? saved : path;
+}
+
 // Native base64 (nodejs_compat): the old char-by-char way cost ~30ms of CPU for 30 seconds of audio, more than
 // the Workers free plan allows a whole request.
 const NodeBuffer = globalThis.Buffer;
