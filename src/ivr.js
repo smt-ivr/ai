@@ -48,6 +48,8 @@ function listen(c, lines, n) {
 }
 
 /** A refusal by Gemini's safety filter (not a fault of the line). */
+/** The error saved for a question the server was stopped in the middle of. */
+const CRASHED = 'השרת נעצר באמצע הטיפול בשאלה (כנראה חריגה בזמן המעבד של Cloudflare)';
 export const REFUSED = /SAFETY|PROHIBITED|BLOCKLIST|SPII|חסם/;
 
 const T = {
@@ -59,6 +61,7 @@ const T = {
   playKey: 'אפשר להקיש על מקש כלשהו כדי לעצור ולשאול',
   bye: 'לא נשמעה שאלה. להתראות',
   error: 'אירעה תקלה בקבלת התשובה',
+  crashed: 'אירעה תקלה בטיפול בבקשה הקודמת, והיא לא בוצעה. אפשר לנסות שוב, או לבקש משהו אחר',
   refused: 'על השאלה הזו לא אוכל לענות. אפשר לשאול שאלה אחרת',
   errorEnd: 'אירעה תקלה. נסו שוב מאוחר יותר',
   callMax: 'הגעתם למספר השאלות המרבי לשיחה אחת',
@@ -121,6 +124,21 @@ export async function handleIvr(request, env, { fetchImpl = fetch, nowMs, ctx } 
     c.systems = await systemsFor(env, { phone }); // the systems of the caller's client: audio jobs and recordings
     c.system = c.systems[0] || null;
     const q = lastQuestion(p);
+    // The server was stopped in the middle of a question (by Cloudflare, e.g. too much CPU): Yemot played its
+    // "no answer" file and entered the extension again (api_end_goto=.). The caller hears that the request failed
+    // and goes on asking; the failed question is not tried again (it would fail the same way).
+    if (c.conv.busy && nowSec() - (c.conv.busy_at || 0) >= 3) {
+      const n = c.conv.busy;
+      await run(env, `UPDATE ai_calls SET busy = NULL, restart = 0, base = ? WHERE call_id = ?`, n, c.callId);
+      const done = await first(env, `SELECT 1 AS x FROM ai_messages WHERE call_id = ? AND q_name = ?`, c.callId, `q${n}`);
+      if (!done) {
+        await run(env, `INSERT INTO ai_messages (call_id, q_name, phone, question, answer, status, error, ms, tokens, at, conv) VALUES (?, ?, ?, ?, '', 'error', ?, 0, 0, ?, ?) ON CONFLICT DO NOTHING`,
+          c.callId, `q${n}`, phone, '(השאלה לא עובדה)', CRASHED, nowSec(), convKey(c.callId, c.conv.from_id));
+        console.error('[ivr-ai] stopped in the middle of', c.callId, `q${n}`);
+        return reply(listen(c, [T.crashed, cfg.nextPrompt], n + 1));
+      }
+      c.conv.base = n;
+    }
     if (c.conv.restart) {
       // Yemot entered the extension again after "a new conversation": start it (values from before are ignored)
       await run(env, `UPDATE ai_calls SET restart = 0 WHERE call_id = ?`, c.callId);
@@ -200,6 +218,8 @@ async function onQuestion(c, { n, value }) {
   if ((await callCount(env, c)) >= rules.perCall) return newConversation(c, n, [T.callMax, T.newConversation]);
   if (rules.maxQ > 0 && (await usedQuestions(env, c.phone, rules, c.nowMs)) >= rules.maxQ) return endCall([limitLine(rules.per)]);
 
+  // while this question is worked on: if the server is stopped midway, the next request knows (see handleIvr)
+  await run(env, `INSERT INTO ai_calls (call_id, from_id, base, restart, at, busy, busy_at) VALUES (?, 0, 0, 0, ?, ?, ?) ON CONFLICT(call_id) DO UPDATE SET busy = excluded.busy, busy_at = excluded.busy_at`, callId, nowSec(), n, nowSec());
   const account = await callerInfo(c);
   const conv = convKey(callId, c.conv.from_id);
   const history = cfg.history ? await historyOf(env, c.phone, conv) : [];
@@ -241,6 +261,7 @@ async function onQuestion(c, { n, value }) {
   await run(env, `INSERT INTO ai_messages (call_id, q_name, phone, question, answer, status, error, ms, tokens, at, rec, speaker, conv, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT DO NOTHING`, callId, name, c.phone, row.question.slice(0, 4000), row.answer, row.status, row.error, Date.now() - t0, row.tokens, nowSec(), keep ? path : null, row.speaker || null,
   convKey(callId, c.conv.from_id), row.hidden ? 1 : null);
+  await run(env, `UPDATE ai_calls SET busy = NULL WHERE call_id = ? AND busy = ?`, callId, n);
   if (row.status === 'ok' && cfg.voice === 'gemini' && token) {
     // A Gemini voice: the whole reply (the answer and what follows it) is spoken by a TTS model and uploaded to
     // Yemot. On any failure Yemot reads the text.
@@ -371,7 +392,7 @@ async function after(c, n, row) {
   if (row.status !== 'ok') {
     // Google's safety filter refused the question: not a fault, the caller is told so and may ask another
     if (REFUSED.test(row.error || '')) return listen(c, [T.refused, cfg.nextPrompt], n + 1);
-    const errors = (await first(env, `SELECT COUNT(*) AS n FROM ai_messages WHERE call_id = ? AND status = 'error' AND error NOT LIKE '%SAFETY%' AND error NOT LIKE '%PROHIBITED%' AND error NOT LIKE '%BLOCKLIST%' AND error NOT LIKE '%חסם%'`, callId)).n;
+    const errors = (await first(env, `SELECT COUNT(*) AS n FROM ai_messages WHERE call_id = ? AND status = 'error' AND error NOT LIKE '%SAFETY%' AND error NOT LIKE '%PROHIBITED%' AND error NOT LIKE '%BLOCKLIST%' AND error NOT LIKE '%חסם%' AND error NOT LIKE '%נעצר באמצע%'`, callId)).n;
     if (errors >= 2) return endCall([T.errorEnd]);
     return listen(c, [T.error, cfg.nextPrompt], n + 1);
   }

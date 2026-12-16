@@ -2112,3 +2112,23 @@ test('version numbers: each deploy gets the next number, the same deploy keeps i
   assert.equal(b.data.number, a + 1);
   assert.deepEqual(b.data.history.map((h) => h.n), [a + 1, a]);
 });
+
+test('the server stopped in the middle of a question: on re-entry the caller hears it failed and can ask another', async () => {
+  const { env, key } = await setup();
+  const sent = [];
+  const f = fakeGemini(sent);
+  const base = { key, ApiPhone: '0506666666', ApiCallId: 'callC' };
+  await call(env, base, f);
+  // as if the worker was killed while working on q1: marked busy, nothing saved
+  await env.DB.prepare(`INSERT INTO ai_calls (call_id, from_id, base, restart, at, busy, busy_at) VALUES ('callC', 0, 0, 0, 0, 1, 0) ON CONFLICT(call_id) DO UPDATE SET busy = 1, busy_at = 0`).run();
+  const back = await call(env, { ...base, q1: 'שאלה כבדה' }, f);
+  assert.match(back, /t-אירעה תקלה בטיפול בבקשה הקודמת/);
+  assert.match(back, /=q2,/);
+  assert.equal(sent.length, 0); // the failed question is not tried again
+  const next = await call(env, { ...base, q1: 'שאלה כבדה', q2: 'שאלה אחרת' }, f);
+  assert.match(next, /^read=t-תשובה 1/);
+  assert.equal(sent.length, 1);
+  // a normal answer clears the mark
+  const row = await env.DB.prepare(`SELECT busy FROM ai_calls WHERE call_id = 'callC'`).first();
+  assert.equal(row.busy, null);
+});

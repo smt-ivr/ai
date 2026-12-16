@@ -45,9 +45,10 @@ const optInt = (v, lo, hi, what) => {
 
 /** The extension's ext.ini in Yemot: the link and key, and the hold music while Gemini answers. */
 export function extIni(cfg, key, link) {
-  // api_end_goto=hangup: when the server fails (no answer, an error), Yemot plays M1607 (our own "a fault" file in
-  // the extension) and hangs up, instead of moving the caller back to the main extension
-  const lines = ['type=api', `api_link=${link}`, `api_add_0=key=${key}`, 'api_hangup_send=yes', 'api_end_goto=hangup'];
+  // api_end_goto=.: when the server fails midway (no answer), Yemot plays M1607 (our own short "a fault" file in the
+  // extension) and enters this extension again, instead of moving the caller to the main extension; the server then
+  // says the request failed and goes on (the server itself hangs up only when it cannot answer at all)
+  const lines = ['type=api', `api_link=${link}`, `api_add_0=key=${key}`, 'api_hangup_send=yes', 'api_end_goto=.'];
   if (cfg.holdMusic !== 'off') {
     lines.push('api_wait_answer_music_on_hold=yes');
     if (cfg.holdMusic === 'custom' && cfg.holdName) lines.push(`api_wait_answer_music_on_hold_different=${cfg.holdName}`);
