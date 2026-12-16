@@ -232,6 +232,7 @@ async function onQuestion(c, { n, value }) {
   const token = record || cfg.voice === 'gemini' ? await yemotToken(env) : null;
   const key = await geminiKey(env);
   const fns = callFunctions(env, { cfg, key, admin: rules.admin, canDownload: rules.canDownload, phone: c.phone, ctx: c.ctx, callId, conv, history, emails: listOf((await getPhone(env, c.phone))?.emails), name: (await getPhone(env, c.phone))?.name || '', systems: c.systems, limited: !!rules.topics, fetchImpl: c.fetchImpl });
+  fns.callLimit = 15000; // the actions of one answer end at most 15 seconds after the answer's own time
   if (cfg.voice === 'gemini' && token && n > 1) await remove(token, `${answerPath(callId, n - 1)}.wav`, c.fetchImpl); // already played
   let row;
   try {

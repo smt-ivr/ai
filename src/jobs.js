@@ -135,7 +135,7 @@ export async function untoldWork(env, phone) {
 }
 
 /** Work still running for a phone. */
-export const runningWork = (env, phone) => all(env, `SELECT id, what, at FROM ai_bg WHERE phone = ? AND status = 'running' AND at > ? ORDER BY id`, phone, nowSec() - 3600);
+export const runningWork = (env, phone) => all(env, `SELECT id, what, at FROM ai_bg WHERE (phone = ? OR kind = 'index') AND status = 'running' AND at > ? ORDER BY id`, phone, nowSec() - 3600);
 
 /** The queue consumer: one message = one piece of work. */
 export async function consume(batch, env) {

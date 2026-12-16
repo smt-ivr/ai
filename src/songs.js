@@ -53,7 +53,7 @@ async function driveFolderPage(id, fetchImpl) {
  * All the files of a shared Drive folder and its sub-folders (deep, several at a time): [{ id, name, folder }].
  * With `report`, also how many folders were read and which could not be.
  */
-export async function driveFolder(id, fetchImpl = fetch, { maxDepth = 8, limit = 6000, together = 8, report = false } = {}) {
+export async function driveFolder(id, fetchImpl = fetch, { maxDepth = 10, limit = 20000, together = 10, report = false } = {}) {
   const out = [], failed = [];
   let queue = [{ id, path: '', depth: 0 }], read = 0;
   const first_ = await driveFolderPage(id, fetchImpl); // the top folder: its error is the answer

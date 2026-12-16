@@ -89,7 +89,7 @@ export async function ask({ key, cfg, instructions, question, audio = null, hist
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({ systemInstruction: { parts: [{ text: systemText(instructions, cfg) }] }, contents, generationConfig, ...(t.length ? { tools: t } : {}) }),
-        signal: AbortSignal.timeout(Math.max(1000, deadline - Date.now())),
+        signal: AbortSignal.timeout(Math.max(functions?.callLimit ? 12000 : 1000, deadline - Date.now())),
       });
       return { res, data: await res.json().catch(() => ({})), model };
     } catch (e) {
@@ -140,7 +140,16 @@ export async function ask({ key, cfg, instructions, question, audio = null, hist
       const responses = [];
       for (const { functionCall: fc } of calls) {
         let result;
-        try { result = await functions.run(fc.name, fc.args || {}); } catch (e) { result = { error: String(e?.message || e) }; }
+        // in a phone call the caller hears hold music: an action that takes too long is left (it may still finish)
+        // and the answer says so, instead of the call hanging for minutes
+        const left = functions.callLimit ? deadline + functions.callLimit - Date.now() : Infinity;
+        if (left < 3000) result = { error: 'אין זמן לפעולה נוספת בתשובה הזו. ענה עכשיו במה שכבר ידוע, ואמור מה עוד לא נעשה' };
+        else {
+          let timer;
+          const late = Number.isFinite(left) ? new Promise((r) => { timer = setTimeout(() => r({ error: 'הפעולה לוקחת יותר מדי זמן ולא הסתיימה בזמן התשובה. אל תמציא תוצאה: אמור שזה לא הספיק, ושאפשר לנסות שוב או בצורה אחרת', timeout: true }), left); }) : null;
+          try { result = await (late ? Promise.race([functions.run(fc.name, fc.args || {}), late]) : functions.run(fc.name, fc.args || {})); } catch (e) { result = { error: String(e?.message || e) }; }
+          clearTimeout(timer);
+        }
         actions.push({ name: fc.name, args: fc.args || {}, result });
         responses.push({ functionResponse: { name: fc.name, response: { result } } });
       }
