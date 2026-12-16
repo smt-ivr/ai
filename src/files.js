@@ -385,18 +385,32 @@ export const logFailedJob = (env, ctx, params, err) => run(env, `INSERT INTO ai_
 // ------------------------------------------------------------------ the client's materials
 const clip = (s, n) => String(s ?? '').trim().slice(0, n);
 /** Keeps a material of the client. Returns its id. */
-export async function addMaterial(env, { phone, kind = 'audio', name, note = '', text = null, path = null, origin = '', ref = null, seconds: secs = null }) {
+/** The folder a material is in: the one the client chose, or a default by where it came from. */
+const FOLDER_BY_ORIGIN = { web: 'שירים', music: 'מוזיקה שנוצרה', call: 'הקלטות', phone: 'נשמר בשיחה', mail: 'מהמייל', email: 'מהמייל', backup: 'גיבויים', admin: 'מהמנהל' };
+export const libFolder = (f) => String(f ?? '').replace(/[\\/]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+export const folderOf = (m) => libFolder(m.folder) || (m.kind === 'text' && m.origin !== 'backup' ? 'טקסטים' : FOLDER_BY_ORIGIN[m.origin] || 'כללי');
+export async function addMaterial(env, { phone, kind = 'audio', name, note = '', text = null, path = null, origin = '', ref = null, seconds: secs = null, folder = '' }) {
   if (!phone) return null;
   const t = nowSec();
-  const res = await run(env, `INSERT INTO ai_library (phone, kind, name, note, text, path, origin, ref, seconds, at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    String(phone), kind, clip(name, 120) || 'ללא שם', clip(note, 500), text == null ? null : clip(text, 20000), path, origin, ref, secs, t, t);
+  const res = await run(env, `INSERT INTO ai_library (phone, kind, name, note, text, path, origin, ref, seconds, at, updated_at, folder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    String(phone), kind, clip(name, 120) || 'ללא שם', clip(note, 500), text == null ? null : clip(text, 20000), path, origin, ref, secs, t, t, libFolder(folder) || null);
   return res.meta.last_row_id;
 }
 /** The client's materials, newest first (with q: by name, note or text). */
-export function listMaterials(env, phone, { q = '', limit = 40 } = {}) {
+export async function listMaterials(env, phone, { q = '', limit = 40, folder = '' } = {}) {
   const like = `%${clip(q, 60)}%`;
-  return all(env, `SELECT id, kind, name, note, substr(COALESCE(text, ''), 1, 300) AS text, length(COALESCE(text, '')) AS text_len, origin, ref, seconds, at FROM ai_library
-    WHERE phone = ? ${q ? 'AND (name LIKE ? OR note LIKE ? OR text LIKE ?)' : ''} ORDER BY id DESC LIMIT ?`, String(phone), ...(q ? [like, like, like] : []), limit);
+  const rows = await all(env, `SELECT id, kind, name, note, substr(COALESCE(text, ''), 1, 300) AS text, length(COALESCE(text, '')) AS text_len, origin, ref, seconds, at, folder FROM ai_library
+    WHERE phone = ? ${q ? 'AND (name LIKE ? OR note LIKE ? OR text LIKE ? OR folder LIKE ?)' : ''} ORDER BY id DESC LIMIT ?`, String(phone), ...(q ? [like, like, like, like] : []), folder ? 2000 : limit);
+  for (const r of rows) r.folder = folderOf(r);
+  const f = libFolder(folder);
+  return f ? rows.filter((r) => r.folder === f).slice(0, limit) : rows;
+}
+/** The client's folders, with how many materials each holds. */
+export async function materialFolders(env, phone) {
+  const rows = await all(env, `SELECT kind, origin, folder FROM ai_library WHERE phone = ?`, String(phone));
+  const n = new Map();
+  for (const r of rows) { const f = folderOf(r); n.set(f, (n.get(f) || 0) + 1); }
+  return [...n].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name, 'he'));
 }
 /** One material of the client (the admin: anyone's). */
 export async function getMaterial(env, ctx, id) {
@@ -405,12 +419,12 @@ export async function getMaterial(env, ctx, id) {
   return row;
 }
 /** Audio kept as a material: copied into the AI line's own system. */
-export async function keepAudio(env, ctx, audio, { name, note = '', origin, phone = null }) {
+export async function keepAudio(env, ctx, audio, { name, note = '', origin, phone = null, folder = '' }) {
   const own = await yemotToken(env);
   if (!own) return null;
   const path = `/aiq/lib_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   await upload(own, path, encodeWav(audio.samples, audio.rate), ctx.fetchImpl, 'audio/wav');
-  return addMaterial(env, { phone: phone || ctx.phone || ctx.who, kind: 'audio', name, note, path, origin, seconds: Math.round(seconds(audio)) });
+  return addMaterial(env, { phone: phone || ctx.phone || ctx.who, kind: 'audio', name, note, path, origin, folder, seconds: Math.round(seconds(audio)) });
 }
 
 /** The caller's recent takes, newest first. */

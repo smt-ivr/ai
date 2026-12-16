@@ -8,7 +8,7 @@ import { AiError, ask, listModels, pickVoice, speak, systemText, VOICE_INFO } fr
 import { checkToken as checkYemot, download, fromBase64, remove, upload, yemotToken, YemotError } from './yemot.js';
 import { closeBrowser } from './browser.js';
 import { cleanRules, discardDrafts, draftAudio, publishDrafts } from './drafts.js';
-import { addMaterial, clientSystemIds, keepAudio, listMaterials, systemsFor, toWav } from './files.js';
+import { addMaterial, clientSystemIds, folderOf, keepAudio, libFolder, listMaterials, systemsFor, toWav } from './files.js';
 import { clientFiles } from './ivr.js';
 import { historyOf } from './memory.js';
 import { adminEmails, answerReport, cardHtml, closeReport, listReports, sendMail } from './reports.js';
@@ -564,7 +564,7 @@ const ROUTES = [
   }],
   ['DELETE', /^phones\/([^/]+)$/, async (env, req, url, m) => { await run(env, `DELETE FROM ai_phones WHERE phone = ?`, phoneParam(m[1])); return json({ ok: true }); }],
   // the client's materials (kept by mail and by phone): list, add a text, play, rename, delete
-  ['GET', /^phones\/([^/]+)\/materials$/, async (env, req, url, m) => json(await listMaterials(env, phoneParam(m[1]), { q: url.searchParams.get('q') || '', limit: 200 }))],
+  ['GET', /^phones\/([^/]+)\/materials$/, async (env, req, url, m) => json(await listMaterials(env, phoneParam(m[1]), { q: url.searchParams.get('q') || '', limit: 1000 }))],
   ['POST', /^phones\/([^/]+)\/materials$/, async (env, req, url, m, ctx) => {
     const b = await body(req);
     if (b.data) {
@@ -577,18 +577,26 @@ const ROUTES = [
       try { audio = await toWav(own, bytes, String(b.mime || ''), String(b.filename || 'file'), ctx.fetchImpl, { wait: 1500 }); }
       catch (e) { throw new HttpError(400, `לא הצלחתי לקרוא את הקובץ כשמע: ${e?.message || e}`); }
       const name = String(b.name || b.filename || '').replace(/\.[a-z0-9]{2,4}$/i, '').trim() || 'קובץ';
-      return json({ id: await keepAudio(env, { fetchImpl: ctx.fetchImpl }, audio, { name, note: String(b.note || ''), origin: 'admin', phone: phoneParam(m[1]) }) }, 201);
+      return json({ id: await keepAudio(env, { fetchImpl: ctx.fetchImpl }, audio, { name, note: String(b.note || ''), origin: 'admin', phone: phoneParam(m[1]), folder: b.folder || '' }) }, 201);
     }
     if (!String(b.name || '').trim() || !String(b.text || '').trim()) throw new HttpError(400, 'חסרים שם וטקסט');
-    return json({ id: await addMaterial(env, { phone: phoneParam(m[1]), kind: 'text', name: b.name, note: b.note || '', text: b.text, origin: 'admin' }) }, 201);
+    return json({ id: await addMaterial(env, { phone: phoneParam(m[1]), kind: 'text', name: b.name, note: b.note || '', text: b.text, origin: 'admin', folder: b.folder || '' }) }, 201);
   }],
-  ['GET', /^materials\/(\d+)$/, async (env, req, url, m) => { const row = await first(env, `SELECT * FROM ai_library WHERE id = ?`, +m[1]); if (!row) throw new HttpError(404, 'לא נמצא'); return json(row); }],
+  ['GET', /^materials\/(\d+)$/, async (env, req, url, m) => { const row = await first(env, `SELECT * FROM ai_library WHERE id = ?`, +m[1]); if (!row) throw new HttpError(404, 'לא נמצא'); return json({ ...row, folder: folderOf(row) }); }],
+  // renaming a whole folder of the client's materials (nothing is deleted)
+  ['POST', /^phones\/([^/]+)\/material-folders$/, async (env, req, url, m) => {
+    const b = await body(req), from = libFolder(b.from), to = libFolder(b.to);
+    if (!from || !to) throw new HttpError(400, 'חסר שם תיקייה');
+    const rows = (await all(env, `SELECT id, kind, origin, folder FROM ai_library WHERE phone = ?`, phoneParam(m[1]))).filter((r) => folderOf(r) === from);
+    for (let i = 0; i < rows.length; i += 90) { const part = rows.slice(i, i + 90); await run(env, `UPDATE ai_library SET folder = ?, updated_at = ? WHERE id IN (${part.map(() => '?').join(',')})`, to, nowSec(), ...part.map((r) => r.id)); }
+    return json({ ok: true, moved: rows.length });
+  }],
   ['PUT', /^materials\/(\d+)$/, async (env, req, url, m) => {
     const b = await body(req);
     const row = await first(env, `SELECT * FROM ai_library WHERE id = ?`, +m[1]);
     if (!row) throw new HttpError(404, 'לא נמצא');
-    await run(env, `UPDATE ai_library SET name = ?, note = ?, text = ?, updated_at = ? WHERE id = ?`, String(b.name ?? row.name).trim().slice(0, 120) || row.name, String(b.note ?? row.note).slice(0, 500),
-      row.kind === 'text' ? String(b.text ?? row.text ?? '').slice(0, 20000) : row.text, nowSec(), row.id);
+    await run(env, `UPDATE ai_library SET name = ?, note = ?, text = ?, folder = ?, updated_at = ? WHERE id = ?`, String(b.name ?? row.name).trim().slice(0, 120) || row.name, String(b.note ?? row.note).slice(0, 500),
+      row.kind === 'text' ? String(b.text ?? row.text ?? '').slice(0, 20000) : row.text, b.folder == null ? row.folder : libFolder(b.folder) || null, nowSec(), row.id);
     return json({ ok: true });
   }],
   ['DELETE', /^materials\/(\d+)$/, async (env, req, url, m, ctx) => {

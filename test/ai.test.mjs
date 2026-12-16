@@ -2516,3 +2516,37 @@ test('a big Drive folder is read in parts (the old index stays until the new one
   assert.equal(r[0].album, 'זמרים/אברהם מרדכי שווארץ/אפיריון');
   assert.equal(r[0].songs[0].name, '01 אפיריון.mp3');
 });
+
+test('materials are kept in folders: a default by kind, chosen on save, moved, a folder renamed; another client is not touched', async () => {
+  const { env } = await setup();
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, rules, created_at, updated_at) VALUES ('ראשית', 'own:pw', '', '', '{}', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, system_ids, emails, created_at, updated_at) VALUES ('0501230000', 'לקוח', '1', '', 1, 1)`).run();
+  const { systemsFor } = await import('../src/files.js');
+  const systems = await systemsFor(env, { phone: '0501230000' });
+  const fns = callFunctions(env, { cfg: { webSearch: false, musicEnabled: false }, phone: '0501230000', systems, fetchImpl: fetch });
+  const other = callFunctions(env, { cfg: { webSearch: false, musicEnabled: false }, phone: '0509990000', systems, fetchImpl: fetch });
+  const a = (await fns.run('save_material', { name: 'נוסח א', text: 'שלום' })).saved;
+  const b = (await fns.run('save_material', { name: 'מילים לחתונה', text: 'מזל טוב', folder: 'חתונה' })).saved;
+  const c = (await other.run('save_material', { name: 'של אחר', text: 'x' })).saved;
+  let list = await fns.run('list_materials', {});
+  assert.deepEqual(list.folders, [{ name: 'חתונה', count: 1 }, { name: 'טקסטים', count: 1 }]);
+  assert.equal(list.materials.find((m) => m.id === a).folder, 'טקסטים');
+  assert.deepEqual((await fns.run('list_materials', { folder: 'חתונה' })).materials.map((m) => m.id), [b]);
+  // moving several (another client's material is not moved)
+  const mv = await fns.run('organize_materials', { action: 'move', ids: [+a.slice(4), +c.slice(4)], folder: 'חתונה' });
+  assert.deepEqual(mv.moved, [a]);
+  assert.deepEqual(mv.not_found, [c]);
+  // renaming a folder moves all that is in it
+  assert.equal((await fns.run('organize_materials', { action: 'rename', from: 'חתונה', folder: 'שמחות/2027' })).materials, 2);
+  list = await fns.run('list_materials', {});
+  assert.deepEqual(list.folders, [{ name: 'שמחות 2027', count: 2 }]);
+  assert.equal((await other.run('list_materials', {})).materials[0].folder, 'טקסטים');
+  assert.equal((await fns.run('update_material', { id: +b.slice(4), folder: 'שירים' })).folder, 'שירים');
+  // the admin page: folders shown, one renamed, a material moved
+  const token = await loginToken(env);
+  assert.equal((await admin(env, 'POST', 'phones/0501230000/material-folders', { from: 'שירים', to: 'שירים לחתונה' }, token)).data.moved, 1);
+  await admin(env, 'PUT', 'materials/' + a.slice(4), { folder: 'ארכיון' }, token);
+  const rows = (await admin(env, 'GET', 'phones/0501230000/materials', null, token)).data;
+  assert.deepEqual(rows.map((m) => m.folder).sort(), ['ארכיון', 'שירים לחתונה']);
+  assert.equal((await fns.run('organize_materials', { action: 'rename', from: 'אין כזו', folder: 'x' })).error, 'אין תיקייה בשם "אין כזו"');
+});

@@ -1263,28 +1263,39 @@ async function drawDrafts(box, phone, kind) {
 
 async function drawMaterials(d, phone, view) {
   const box = $('#plib', d);
-  view = view || { q: '', kind: '' };
+  view = view || { q: '', kind: '', folder: '' };
   const all = await api('phones/' + encodeURIComponent(phone) + '/materials');
   const q = view.q.trim().toLowerCase();
-  const rows = all.filter((m) => (!view.kind || m.kind === view.kind) && (!q || (m.name + ' ' + (m.note || '') + ' ' + (m.text || '')).toLowerCase().includes(q)));
-  const audioN = all.filter((m) => m.kind === 'audio').length;
-  box.innerHTML = '<p class="hint" style="margin-top:0">התיקייה הפרטית של הלקוח: קבצים ששלח במייל, הקלטות, מוזיקה שנוצרה לו וטקסטים. לא שייכת למערכת מסוימת. נשמר עד שמוחקים, וזמין לו בטלפון ובמייל (ה-AI מוצא לפי השם).</p>' +
-    '<div id="mDrop" class="card" style="margin:0 0 12px;border:2px dashed var(--line);text-align:center;padding:16px;cursor:pointer">' + ic('folder') +
-    ' <b>העלאת קבצי שמע</b><div class="small muted">גוררים לכאן או לוחצים לבחירה (wav, mp3, m4a ועוד; אפשר כמה יחד)</div><input id="mFile" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.aac,.wma" multiple hidden></div>' +
-    '<div id="mProg" class="small muted" style="margin-bottom:8px"></div>' +
-    '<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px"><input id="mQ" class="grow" placeholder="חיפוש לפי שם, הערה או טקסט" value="' + esc(view.q) + '" style="min-width:160px">' +
-    [['', 'הכל (' + all.length + ')'], ['audio', 'שמע (' + audioN + ')'], ['text', 'טקסט (' + (all.length - audioN) + ')']].map((k) => '<button class="btn sm ' + (view.kind === k[0] ? 'primary' : 'ghost') + '" data-mkind="' + k[0] + '" type="button">' + k[1] + '</button>').join('') + '</div>' +
-    (rows.length ? '<div class="card" style="margin:0">' + rows.map((m) => '<div class="msg"><div class="msg-h"><span class="chip ' + (m.kind === 'text' ? 'gold' : 'accent') + '">' + (m.kind === 'text' ? 'טקסט' : 'שמע') + '</span><b>' + esc(m.name) + '</b>' +
+  const fcount = {};
+  all.forEach((m) => { fcount[m.folder] = (fcount[m.folder] || 0) + 1; });
+  const folders = Object.keys(fcount).sort((a, b) => a.localeCompare(b, 'he'));
+  if (view.folder && !fcount[view.folder]) view.folder = '';
+  const rows = all.filter((m) => (!view.folder || m.folder === view.folder) && (!view.kind || m.kind === view.kind) && (!q || (m.name + ' ' + (m.note || '') + ' ' + (m.text || '') + ' ' + m.folder).toLowerCase().includes(q)));
+  const matRow = (m) => '<div class="msg"><div class="msg-h"><span class="chip ' + (m.kind === 'text' ? 'gold' : 'accent') + '">' + (m.kind === 'text' ? 'טקסט' : 'שמע') + '</span><b>' + esc(m.name) + '</b>' +
       '<span class="muted small">lib:' + m.id + ' · ' + (MAT_FROM[m.origin] || esc(m.origin || '')) + ' · ' + fmtDate(m.at) + (m.seconds ? ' · ' + m.seconds + ' שנ׳' : '') + '</span><span class="grow"></span>' +
       (m.kind === 'audio' ? '<button class="btn ghost sm" data-mplay="' + m.id + '">' + ic('send') + ' השמעה</button>' : '') +
       '<button class="btn ghost sm" data-medit="' + m.id + '">' + ic('edit') + ' עריכה</button><button class="btn ghost icon sm danger" data-mdel="' + m.id + '" title="מחיקה">' + ic('trash') + '</button></div>' +
-      (m.note ? '<div class="small muted">' + esc(m.note) + '</div>' : '') + (m.kind === 'text' && m.text ? '<div class="msg-a" style="white-space:pre-wrap">' + esc(m.text) + (m.text_len > 300 ? '…' : '') + '</div>' : '') + '</div>').join('') + '</div>'
+      (m.note ? '<div class="small muted">' + esc(m.note) + '</div>' : '') + (m.kind === 'text' && m.text ? '<div class="msg-a" style="white-space:pre-wrap">' + esc(m.text) + (m.text_len > 300 ? '…' : '') + '</div>' : '') + '</div>';
+  // without a chosen folder: grouped by folder; with one: just its materials
+  const groups = view.folder ? [[view.folder, rows]] : folders.map((f) => [f, rows.filter((m) => m.folder === f)]).filter((g) => g[1].length);
+  const audioN = all.filter((m) => m.kind === 'audio').length;
+  box.innerHTML = '<p class="hint" style="margin-top:0">החומרים הפרטיים של הלקוח, מסודרים בתיקיות (הלקוח יכול לבקש בטלפון או במייל ליצור תיקייה, להעביר אליה או לשנות שם): קבצים ששלח במייל, הקלטות, מוזיקה שנוצרה לו וטקסטים. לא שייכת למערכת מסוימת. נשמר עד שמוחקים, וזמין לו בטלפון ובמייל (ה-AI מוצא לפי השם).</p>' +
+    '<div id="mDrop" class="card" style="margin:0 0 12px;border:2px dashed var(--line);text-align:center;padding:16px;cursor:pointer">' + ic('folder') +
+    ' <b>העלאת קבצי שמע</b><div class="small muted">גוררים לכאן או לוחצים לבחירה (wav, mp3, m4a ועוד; אפשר כמה יחד)</div><input id="mFile" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.aac,.wma" multiple hidden></div>' +
+    '<div id="mProg" class="small muted" style="margin-bottom:8px"></div>' +
+    '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">' + ic('folder') + ' <button class="btn sm ' + (!view.folder ? 'primary' : 'ghost') + '" data-mfold="" type="button">כל התיקיות</button>' +
+    folders.map((f) => '<button class="btn sm ' + (view.folder === f ? 'primary' : 'ghost') + '" data-mfold="' + esc(f) + '" type="button">' + esc(f) + ' (' + fcount[f] + ')</button>').join('') +
+    (view.folder ? '<button class="btn sm ghost" id="mRen" type="button">' + ic('edit') + ' שינוי שם התיקייה</button>' : '') + '</div>' +
+    '<datalist id="mFolders">' + folders.map((f) => '<option value="' + esc(f) + '">').join('') + '</datalist>' +
+    '<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px"><input id="mQ" class="grow" placeholder="חיפוש לפי שם, הערה או טקסט" value="' + esc(view.q) + '" style="min-width:160px">' +
+    [['', 'הכל (' + all.length + ')'], ['audio', 'שמע (' + audioN + ')'], ['text', 'טקסט (' + (all.length - audioN) + ')']].map((k) => '<button class="btn sm ' + (view.kind === k[0] ? 'primary' : 'ghost') + '" data-mkind="' + k[0] + '" type="button">' + k[1] + '</button>').join('') + '</div>' +
+    (rows.length ? groups.map((g) => '<div class="section-t" style="margin:10px 0 6px">' + ic('folder') + ' ' + esc(g[0]) + ' <span class="muted small">(' + g[1].length + ')</span></div><div class="card" style="margin:0">' + g[1].map(matRow).join('') + '</div>').join('')
       : '<div class="empty">' + ic('folder') + (all.length ? 'לא נמצא חומר מתאים' : 'עוד אין חומרים שמורים') + '</div>') +
     '<details style="margin-top:12px"><summary class="section-t" style="cursor:pointer">' + ic('plus') + ' הוספת טקסט</summary><div class="grid2"><label class="f">שם<input id="mName" maxlength="120" placeholder="למשל: המילים לשיר"></label></div>' +
-    '<label class="f">הטקסט<textarea id="mText" rows="4"></textarea></label><button class="btn sm primary" id="mAdd" type="button">' + ic('check') + ' שמירה</button></details>';
+    '<label class="f">תיקייה<input id="mFold" maxlength="60" list="mFolders" placeholder="ריק = טקסטים" value="' + esc(view.folder) + '"></label><label class="f">הטקסט<textarea id="mText" rows="4"></textarea></label><button class="btn sm primary" id="mAdd" type="button">' + ic('check') + ' שמירה</button></details>';
   const again = () => drawMaterials(d, phone, view).catch(fail);
   $('#mAdd', box).onclick = async () => {
-    try { await api('phones/' + encodeURIComponent(phone) + '/materials', { method: 'POST', body: { name: $('#mName', box).value, text: $('#mText', box).value } }); toast('נשמר'); again(); } catch (e) { fail(e); }
+    try { await api('phones/' + encodeURIComponent(phone) + '/materials', { method: 'POST', body: { name: $('#mName', box).value, text: $('#mText', box).value, folder: $('#mFold', box).value } }); toast('נשמר'); again(); } catch (e) { fail(e); }
   };
   let timer = null;
   $('#mQ', box).oninput = (e) => { view.q = e.target.value; clearTimeout(timer); timer = setTimeout(() => { again(); setTimeout(() => { const i = $('#mQ', box); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 50); }, 300); };
@@ -1298,7 +1309,7 @@ async function drawMaterials(d, phone, view) {
       try {
         if (f.size > 40 * 1024 * 1024) throw new Error('הקובץ גדול מ-40MB');
         const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('לא הצלחתי לקרוא את הקובץ')); r.readAsDataURL(f); });
-        await api('phones/' + encodeURIComponent(phone) + '/materials', { method: 'POST', body: { filename: f.name, mime: f.type, data } });
+        await api('phones/' + encodeURIComponent(phone) + '/materials', { method: 'POST', body: { filename: f.name, mime: f.type, data, folder: view.folder } });
       } catch (e) { fail(new Error(f.name + ': ' + (e.message || e))); }
     }
     prog.textContent = '';
@@ -1312,6 +1323,14 @@ async function drawMaterials(d, phone, view) {
   box.onclick = async (e) => {
     const pl = e.target.closest('[data-mplay]'), ed = e.target.closest('[data-medit]'), dl = e.target.closest('[data-mdel]'), kd = e.target.closest('[data-mkind]');
     if (kd) { view.kind = kd.dataset.mkind; again(); return; }
+    const fd = e.target.closest('[data-mfold]');
+    if (fd) { view.folder = fd.dataset.mfold; again(); return; }
+    if (e.target.closest('#mRen')) {
+      const to = (prompt('שם חדש לתיקייה "' + view.folder + '"', view.folder) || '').trim();
+      if (!to || to === view.folder) return;
+      try { await api('phones/' + encodeURIComponent(phone) + '/material-folders', { method: 'POST', body: { from: view.folder, to } }); view.folder = to; toast('שם התיקייה שונה'); again(); } catch (err) { fail(err); }
+      return;
+    }
     if (pl) playUrl(pl, 'materials/' + pl.dataset.mplay + '/audio', all.find((x) => x.id === +pl.dataset.mplay).name);
     if (dl) {
       if (!(await ask({ title: 'מחיקת החומר', text: 'הלקוח לא יוכל להשתמש בו יותר.', ok: 'מחיקה', danger: true }))) return;
@@ -1320,12 +1339,12 @@ async function drawMaterials(d, phone, view) {
     if (ed) {
       const m = await api('materials/' + ed.dataset.medit);
       const row = ed.closest('.msg');
-      row.innerHTML = '<div class="grid2"><label class="f">שם<input class="me-n" maxlength="120" value="' + esc(m.name) + '"></label><label class="f">הערה<input class="me-o" maxlength="500" value="' + esc(m.note || '') + '"></label></div>' +
+      row.innerHTML = '<div class="grid2"><label class="f">שם<input class="me-n" maxlength="120" value="' + esc(m.name) + '"></label><label class="f">הערה<input class="me-o" maxlength="500" value="' + esc(m.note || '') + '"></label><label class="f">תיקייה<input class="me-f" maxlength="60" list="mFolders" value="' + esc(m.folder || '') + '"></label></div>' +
         (m.kind === 'text' ? '<label class="f">הטקסט<textarea class="me-t" rows="6">' + esc(m.text || '') + '</textarea></label>' : '') +
         '<div class="row" style="gap:8px"><button class="btn sm primary me-s" type="button">' + ic('check') + ' שמירה</button><button class="btn sm ghost me-c" type="button">ביטול</button></div>';
       $('.me-c', row).onclick = again;
       $('.me-s', row).onclick = async () => {
-        try { await api('materials/' + m.id, { method: 'PUT', body: { name: $('.me-n', row).value, note: $('.me-o', row).value, text: m.kind === 'text' ? $('.me-t', row).value : undefined } }); toast('נשמר'); again(); } catch (err) { fail(err); }
+        try { await api('materials/' + m.id, { method: 'PUT', body: { name: $('.me-n', row).value, note: $('.me-o', row).value, folder: $('.me-f', row).value, text: m.kind === 'text' ? $('.me-t', row).value : undefined } }); toast('נשמר'); again(); } catch (err) { fail(err); }
       };
     }
   };

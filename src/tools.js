@@ -5,7 +5,7 @@ import { cleanConfig, geminiKey, listOf } from './data.js';
 import { describeAudio, readUrl, searchSongs, searchWeb, VOICES } from './gemini.js';
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
-import { addMaterial, getMaterial, keepAudio, listMaterials } from './files.js';
+import { addMaterial, folderOf, getMaterial, keepAudio, libFolder, listMaterials, materialFolders } from './files.js';
 import { logIssue, underRoot, argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog, downloadWebAudio } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
@@ -207,7 +207,7 @@ export const FILE_NOTE = [
   'הודעות מערכת (קבצי M עם 4 ספרות, למשל M0000 פתיח, M1000 תפריט, M1391 תפריט הכוכבית בעת שמיעת הודעות בשלוחת השמעת קבצים) הן קבצים רגילים להעלאה עם audio_job (name=M1391). זו לא פעולת ניהול: מותר, אלא אם כלל של המערכת חוסם (הכלי יגיד).',
   'עבודה שנכשלה (גם ברקע, ראה job_status): אמור שנכשלה ולמה, והצע לנסות שוב. לעולם אל תציג טיוטה ישנה כאילו היא התוצאה החדשה: בדוק את המספר והשעה של הטיוטה.',
   'בלי name הקובץ מקבל את המספר הפנוי הבא בשלוחה. בחלוקה לחלקים כל חלק מקבל מספר משלו. זמנים כמו "דקה וחצי" המר לשניות (90).',
-  'חומרים שמורים (list_materials, save_material, read_material, update_material): לכל לקוח יש מאגר חומרים שנשמר עד שמוחקים, משותף לטלפון ולמייל. כל קובץ שהלקוח שולח במייל, כל הקלטה וכל מוזיקת רקע שנוצרה נשמרים שם אוטומטית. כשהלקוח שולח או אומר טקסט שירצה בהמשך (מילים לשיר, נוסח הודעה) או מבקש "תשמור", שמור עם save_material בשם ברור. כשהוא מזכיר משהו בשם ("השיר ששלחתי", "המילים של הפתיח"), חפש ב-list_materials והשתמש ב-lib:<מספר> כמקור ב-audio_job (גם כמוזיקת רקע). לעולם אל תאמר שאין לך גישה למה שנשלח במייל: בדוק בחומרים.',
+  'חומרים שמורים (list_materials, save_material, read_material, update_material): לכל לקוח יש מאגר חומרים שנשמר עד שמוחקים, משותף לטלפון ולמייל. כל קובץ שהלקוח שולח במייל, כל הקלטה וכל מוזיקת רקע שנוצרה נשמרים שם אוטומטית. כשהלקוח שולח או אומר טקסט שירצה בהמשך (מילים לשיר, נוסח הודעה) או מבקש "תשמור", שמור עם save_material בשם ברור. החומרים מסודרים בתיקיות: כשהלקוח מבקש לסדר, להעביר או לשנות שם של תיקייה, השתמש ב-organize_materials או update_material (folder), ובשמירה אפשר לבחור תיקייה. כשהוא מזכיר משהו בשם ("השיר ששלחתי", "המילים של הפתיח"), חפש ב-list_materials והשתמש ב-lib:<מספר> כמקור ב-audio_job (גם כמוזיקת רקע). לעולם אל תאמר שאין לך גישה למה שנשלח במייל: בדוק בחומרים.',
   'לפני שינוי קובץ שכבר הועלה (להגביר מוזיקה, להוסיף פתיח …) בדוק אותו ב-check_target: אם הוא הוכן כאן, made_by_us מראה מאילו מקורות (ההקלטה הנקייה והמוזיקה, lib:<מספר>). הכן מחדש מהמקורות, ולא תאמר שאי אפשר.',
   'list_tzintuk: צינתוק חינמי לרשימת צינתוקים במערכת של הלקוח, אם המערכת מאפשרת. תמיד קודם בלי list: אמור אילו רשימות יש וכמה רשומים בכל אחת, ושאל לאיזו רשימה לשלוח (גם אם יש רק אחת). כשהוא בוחר, אמור שוב את שם הרשימה וכמה רשומים יקבלו את הצינתוק, ושלח (confirmed=true) רק אחרי אישור מפורש. אפשר גם רק לבדוק כמה רשומים ברשימה, בלי לשלוח. תזמון מראש: when עם תאריך ושעה מלאים בשעון ישראל ("מחר בשמונה בערב" המר לפי התאריך של היום; אם לא ברור אם בבוקר או בערב, שאל), או days ושעה לצינתוק קבוע כל שבוע. לפני אישור אמור את הזמן המדויק כפי שהכלי החזיר. ברירת המחדל לא מצלצלת בשבת ובחג. לבקשה "אילו צינתוקים מתוזמנים" action=scheduled, ולביטול action=cancel עם task_id ואישור. זיהוי יוצא: אם בהנחיות המערכת כתוב מאיזה זיהוי שולחים לכל רשימה, שלח אותו ב-caller_id (בשליחה ובתזמון), ואמור אותו באישור.',
   'list_folder: רשימת הקבצים בשלוחה, כדי לדעת מה יש בה. כדי להשמיע למתקשר קובץ קיים במערכת (הודעה, שיעור), הפעל play_file מסוג ext עם path כמו 3/000.',
@@ -331,17 +331,21 @@ export const FILE_DECLARATIONS = [
       confirmed: { type: 'BOOLEAN', description: 'רק אחרי אישור מפורש' } } },
   },
   {
-    name: 'list_materials', description: 'החומרים השמורים של הלקוח (נשמרים עד שמוחקים): קבצים ששלח במייל, הקלטות, מוזיקה שנוצרה, וטקסטים (מילים, נוסחים). כל אחד lib:<מספר>.',
-    parameters: { type: 'OBJECT', properties: { q: { type: 'STRING', description: 'חיפוש לפי שם, הערה או טקסט (לא חובה)' } } },
+    name: 'list_materials', description: 'החומרים השמורים של הלקוח (נשמרים עד שמוחקים): קבצים ששלח במייל, הקלטות, מוזיקה שנוצרה, וטקסטים (מילים, נוסחים). כל אחד lib:<מספר>. החומרים מסודרים בתיקיות (למשל "שירים", "הקלטות", או תיקייה שהלקוח בחר); מחזיר גם את רשימת התיקיות.',
+    parameters: { type: 'OBJECT', properties: { q: { type: 'STRING', description: 'חיפוש לפי שם, הערה, טקסט או תיקייה (לא חובה)' }, folder: { type: 'STRING', description: 'רק החומרים שבתיקייה הזו (לא חובה)' } } },
   },
   {
     name: 'save_material', description: 'החומרים הם תיקייה פרטית של הלקוח, לא של מערכת: לשמירה לא צריך לשאול באיזו מערכת. שמירת חומר אצל הלקוח לשימוש בהמשך (גם בשיחה אחרת וגם במייל): טקסט (מילים לשיר, נוסח הודעה) או קובץ שמע (מקור כמו ב-audio_job). תן שם ברור שהלקוח יזהה.',
-    parameters: { type: 'OBJECT', properties: { name: { type: 'STRING', description: 'שם, למשל "השיר של החתונה" או "המילים לפתיח"' }, text: { type: 'STRING', description: 'לטקסט: התוכן המלא' }, source: { type: 'STRING', description: 'לקובץ שמע: take:<מספר>, attachment:<מספר>, draft:<מספר>, ext:<שלוחה>/<קובץ>, music:<מספר>' }, note: { type: 'STRING', description: 'הערה: מה זה ולמה (לא חובה)' }, system: { type: 'STRING', description: 'רק למקור ext: שם המערכת, כשיש כמה. לשאר המקורות (קובץ מצורף, הקלטה, טקסט) אין צורך במערכת' }, for_client: { type: 'STRING', description: 'למנהל בלבד: לשמור בחומרים של לקוח (הטלפון או השם שלו)' } }, required: ['name'] },
+    parameters: { type: 'OBJECT', properties: { name: { type: 'STRING', description: 'שם, למשל "השיר של החתונה" או "המילים לפתיח"' }, text: { type: 'STRING', description: 'לטקסט: התוכן המלא' }, source: { type: 'STRING', description: 'לקובץ שמע: take:<מספר>, attachment:<מספר>, draft:<מספר>, ext:<שלוחה>/<קובץ>, music:<מספר>' }, note: { type: 'STRING', description: 'הערה: מה זה ולמה (לא חובה)' }, folder: { type: 'STRING', description: 'תיקייה לשמירה (לא חובה): קיימת או חדשה, כמו שהלקוח ביקש. בלי זה נבחרת תיקייה לפי הסוג' }, system: { type: 'STRING', description: 'רק למקור ext: שם המערכת, כשיש כמה. לשאר המקורות (קובץ מצורף, הקלטה, טקסט) אין צורך במערכת' }, for_client: { type: 'STRING', description: 'למנהל בלבד: לשמור בחומרים של לקוח (הטלפון או השם שלו)' } }, required: ['name'] },
   },
   { name: 'read_material', description: 'כל התוכן של חומר (טקסט מלא, או פרטי קובץ).', parameters: { type: 'OBJECT', properties: { id: { type: 'INTEGER' } }, required: ['id'] } },
   {
-    name: 'update_material', description: 'שינוי שם, הערה או טקסט של חומר, או מחיקה (delete=true, רק כשהלקוח ביקש).',
-    parameters: { type: 'OBJECT', properties: { id: { type: 'INTEGER' }, name: { type: 'STRING' }, note: { type: 'STRING' }, text: { type: 'STRING' }, delete: { type: 'BOOLEAN' } }, required: ['id'] },
+    name: 'update_material', description: 'שינוי שם, הערה, טקסט או תיקייה (העברה) של חומר, או מחיקה (delete=true, רק כשהלקוח ביקש).',
+    parameters: { type: 'OBJECT', properties: { id: { type: 'INTEGER' }, name: { type: 'STRING' }, note: { type: 'STRING' }, text: { type: 'STRING' }, folder: { type: 'STRING', description: 'העברה לתיקייה הזו (קיימת או חדשה)' }, delete: { type: 'BOOLEAN' } }, required: ['id'] },
+  },
+  {
+    name: 'organize_materials', description: 'סידור החומרים של הלקוח בתיקיות: move מעביר כמה חומרים יחד לתיקייה (קיימת או חדשה); rename משנה שם של תיקייה (כל החומרים שבה עוברים לשם החדש). תיקייה נעלמת כשאין בה חומרים. לא מוחק שום חומר.',
+    parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['move', 'rename'] }, ids: { type: 'ARRAY', items: { type: 'INTEGER' }, description: 'ל-move: מספרי החומרים' }, from: { type: 'STRING', description: 'ל-rename: השם הנוכחי של התיקייה' }, folder: { type: 'STRING', description: 'התיקייה החדשה (ל-move: היעד; ל-rename: השם החדש)' } }, required: ['action', 'folder'] },
   },
   { name: 'describe_file', description: 'מה נאמר בקובץ שמע: תמלול, סיכום, או תשובה לשאלה עליו.', parameters: { type: 'OBJECT', properties: { source: { type: 'STRING', description: 'המקור, כמו ב-audio_job (ext:3/000, take:5, lib:2 …)' }, request: { type: 'STRING', description: 'מה לבדוק (לא חובה; ריק = תמלול מלא)' }, system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' } }, required: ['source'] } },
   {
@@ -379,7 +383,7 @@ export const FILE_DECLARATIONS = [
 
 const hhmmOf = (s) => new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(s * 1000));
 const ORIGIN = { backup: 'גיבוי לפני מחיקה', web: 'הורד מהאינטרנט', mail: 'נשלח במייל', email: 'נשמר מהמייל', call: 'הוקלט בטלפון', phone: 'נשמר בשיחה', music: 'מוזיקה שנוצרה', admin: 'מהמנהל' };
-const materialView = (m) => ({ id: `lib:${m.id}`, name: m.name, kind: m.kind === 'text' ? 'טקסט' : 'קובץ שמע', from: ORIGIN[m.origin] || m.origin, at: hhmmOf(m.at), seconds: m.seconds ?? undefined, note: m.note || undefined, text: m.kind === 'text' ? m.text : undefined, text_is_cut: m.text_len > 300 || undefined });
+const materialView = (m) => ({ id: `lib:${m.id}`, name: m.name, folder: folderOf(m), kind: m.kind === 'text' ? 'טקסט' : 'קובץ שמע', from: ORIGIN[m.origin] || m.origin, at: hhmmOf(m.at), seconds: m.seconds ?? undefined, note: m.note || undefined, text: m.kind === 'text' ? m.text : undefined, text_is_cut: m.text_len > 300 || undefined });
 
 /** The file tools for one request (e-mail or call), working on `system`. */
 export function fileTools(env, { systems = [], system = null, admin = false, phone = null, via, who, callId = null, attachments = [], ctx: waitCtx = null, createdDrafts = [], fetchImpl = fetch }) {
@@ -636,8 +640,8 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         return { form: f.id, title: f.title, state: formState(full, rows.length).why || 'פתוח להרשמה', entries: rows.length, list: rows.slice(-60).map((r) => ({ ...r, at: hhmmOf(r.at) })), note: rows.length > 60 ? 'מוצגים 60 האחרונים' : undefined };
       }
       if (name === 'list_materials') {
-        const rows = await listMaterials(env, phone || who, { q: args.q });
-        return { materials: rows.map(materialView), note: rows.length ? 'בשימוש: source=lib:<מספר>. טקסט ארוך: read_material' : 'אין עדיין חומרים שמורים' };
+        const rows = await listMaterials(env, phone || who, { q: args.q, folder: args.folder });
+        return { folders: await materialFolders(env, phone || who), materials: rows.map(materialView), note: rows.length ? 'בשימוש: source=lib:<מספר>. טקסט ארוך: read_material' : args.folder ? `אין חומרים בתיקייה "${args.folder}"` : 'אין עדיין חומרים שמורים' };
       }
       if (name === 'read_material') { const m = await getMaterial(env, ctx, args.id); return { ...materialView(m), text: m.text ?? undefined }; }
       if (name === 'save_material') {
@@ -653,20 +657,20 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
           owner = c.phone;
         }
         const mine = owner === (phone || who);
-        if (args.text != null && String(args.text).trim()) return { saved: `lib:${await addMaterial(env, { phone: owner, kind: 'text', name: label, note: args.note, text: args.text, origin: mine ? via : 'admin' })}`, ...(mine ? {} : { for_client: owner }) };
+        if (args.text != null && String(args.text).trim()) return { saved: `lib:${await addMaterial(env, { phone: owner, kind: 'text', name: label, note: args.note, text: args.text, origin: mine ? via : 'admin', folder: args.folder })}`, ...(mine ? {} : { for_client: owner }) };
         const ref = String(args.source ?? '').trim();
         if (!ref) throw new Error('צריך text (לטקסט) או source (לקובץ שמע)');
         const take = /^take:(\d+)$/i.exec(ref);
         if (take) {
           const row = await first(env, `SELECT * FROM ai_takes WHERE id = ?`, Number(take[1]));
           if (!row || (!admin && row.phone !== (phone || who))) throw new Error('ההקלטה לא נמצאה');
-          return { saved: `lib:${await addMaterial(env, { phone: owner, kind: 'audio', name: label, note: args.note, path: row.path, origin: 'call', ref })}` };
+          return { saved: `lib:${await addMaterial(env, { phone: owner, kind: 'audio', name: label, note: args.note, path: row.path, origin: 'call', ref, folder: args.folder })}` };
         }
         // only a file of a system (ext:) needs the system; an attachment, a draft, music … do not
         const sys = /^ext:/i.test(ref) ? pick(args.system) : systems[0] || null;
         if (sys && /^ext:/i.test(ref)) args = { ...args, source: argsUnderRoot(sys, { source: ref }).source };
         const audio = await audioOf(env, { ...ctx, system: sys }, ref);
-        const id = await keepAudio(env, ctx, audio, { name: label, note: args.note || `נשמר מ-${ref}`, origin: mine ? via : 'admin', phone: owner });
+        const id = await keepAudio(env, ctx, audio, { name: label, note: args.note || `נשמר מ-${ref}`, origin: mine ? via : 'admin', phone: owner, folder: args.folder });
         if (!id) throw new Error('אין לשלוחת ה-AI טוקן של ימות המשיח, ולכן אי אפשר לשמור קבצים');
         return { saved: `lib:${id}`, ...(mine ? {} : { for_client: owner }) };
       }
@@ -679,8 +683,27 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
           return { deleted: `lib:${m.id}` };
         }
         const pick2 = (v, old, n) => (v == null ? old : String(v).trim().slice(0, n));
-        await run(env, `UPDATE ai_library SET name = ?, note = ?, text = ?, updated_at = ? WHERE id = ?`, pick2(args.name, m.name, 120) || m.name, pick2(args.note, m.note, 500), m.kind === 'text' ? pick2(args.text, m.text, 20000) : m.text, nowSec(), m.id);
-        return { updated: `lib:${m.id}` };
+        const folder = args.folder == null ? m.folder : libFolder(args.folder) || null;
+        await run(env, `UPDATE ai_library SET name = ?, note = ?, text = ?, folder = ?, updated_at = ? WHERE id = ?`, pick2(args.name, m.name, 120) || m.name, pick2(args.note, m.note, 500), m.kind === 'text' ? pick2(args.text, m.text, 20000) : m.text, folder, nowSec(), m.id);
+        return { updated: `lib:${m.id}`, folder: folderOf({ ...m, folder }) };
+      }
+      if (name === 'organize_materials') {
+        const owner = phone || who, to = libFolder(args.folder);
+        if (!to) throw new Error('חסר שם תיקייה');
+        if (args.action === 'rename') {
+          const from = libFolder(args.from);
+          if (!from) throw new Error('חסר השם הנוכחי של התיקייה (from)');
+          const rows = (await all(env, `SELECT id, kind, origin, folder FROM ai_library WHERE phone = ?`, String(owner))).filter((r) => folderOf(r) === from);
+          if (!rows.length) return { error: `אין תיקייה בשם "${from}"`, folders: await materialFolders(env, owner) };
+          for (let i = 0; i < rows.length; i += 90) { const part = rows.slice(i, i + 90); await run(env, `UPDATE ai_library SET folder = ?, updated_at = ? WHERE id IN (${part.map(() => '?').join(',')})`, to, nowSec(), ...part.map((r) => r.id)); }
+          return { renamed: from, to, materials: rows.length };
+        }
+        const ids = [...new Set((args.ids || []).map((x) => Number(String(x).replace(/^lib:/i, ''))).filter((x) => x > 0))].slice(0, 90);
+        if (!ids.length) throw new Error('לא צוינו חומרים להעברה (ids)');
+        const own = await all(env, `SELECT id FROM ai_library WHERE phone = ? AND id IN (${ids.map(() => '?').join(',')})`, String(owner), ...ids);
+        if (own.length) await run(env, `UPDATE ai_library SET folder = ?, updated_at = ? WHERE id IN (${own.map(() => '?').join(',')})`, to, nowSec(), ...own.map((r) => r.id));
+        const missing = ids.filter((x) => !own.some((r) => r.id === x));
+        return { moved: own.map((r) => `lib:${r.id}`), folder: to, not_found: missing.length ? missing.map((x) => `lib:${x}`) : undefined };
       }
       if (name === 'publish_draft') return publishDrafts(env, ctx, args.ids, { overwrite: args.overwrite === true });
       if (name === 'discard_draft') return discardDrafts(env, ctx, args.ids);
