@@ -65,6 +65,11 @@ async function doWork(env, row, p, fetchImpl) {
     const r = await downloadWebAudio(env, { phone: row.phone, from, name, fetchImpl });
     return `השיר "${r.name}" הורד מהאתר ${r.site} ונשמר בחומרים (${r.material})`;
   }
+  if (row.kind === 'index') {
+    const { indexSource } = await import('./songs.js');
+    const r = await indexSource(env, p.source, fetchImpl);
+    return `נקראו ${r.files} שירים מ-${r.folders} תיקיות${r.warning ? ` (${r.warning})` : ''}`;
+  }
   throw new Error(`סוג עבודה לא מוכר: ${row.kind}`);
 }
 

@@ -960,8 +960,8 @@ export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, pho
         const S = await import('./songs.js');
         const bgCtx = ctx && { waitUntil: (x) => ctx.waitUntil(x), fetchImpl };
         if (args.action === 'add_source') {
-          const r = await S.addSource(env, { url: args.url, name: args.name, note: args.note, by: phone || who }, fetchImpl);
-          return { added: true, ...r, note: r.indexed?.files ? `נוספו ${r.indexed.files} שירים מהתיקייה, ואפשר לחפש בהם לפי שם` : 'המקור נשמר. בחיפושים הבאים הוא ייבדק קודם' };
+          const r = await S.addSource(env, { url: args.url, name: args.name, note: args.note, by: phone || who }, fetchImpl, bgCtx || { fetchImpl });
+          return { added: !r.indexed?.error, ...r, note: r.indexed?.error ? `התיקייה לא נקראה: ${r.indexed.error}` : r.indexing ? 'התיקייה נשמרה, והשירים שבה נקראים עכשיו ברקע (תיקייה גדולה לוקחת כמה דקות). אחר כך אפשר לחפש בהם לפי שם' : r.indexed?.files ? `נוספו ${r.indexed.files} שירים, ואפשר לחפש בהם לפי שם` : 'המקור נשמר. בחיפושים הבאים הוא ייבדק קודם' };
         }
         if (args.action === 'download') {
           const inCall = !!callId && !noCall;

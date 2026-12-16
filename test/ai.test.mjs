@@ -2274,7 +2274,14 @@ test('songs: a Drive folder is indexed and found by name; Drive files download; 
   };
   // the tab adds a Drive folder: indexed with its sub-folder, documents left out
   const add = await admin(env, 'POST', 'songs/sources', { url: 'https://drive.google.com/drive/folders/1RootFolder000', name: 'שירים של יענקי' }, token, web);
-  assert.equal(add.data.indexed.files, 2);
+  assert.equal(add.data.indexing, true); // a folder is read in the background (here at once)
+  const src = await env.DB.prepare(`SELECT files, folders, state FROM ai_song_sources WHERE id = ?`).bind(add.data.id).first();
+  assert.deepEqual([src.files, src.folders, src.state], [2, 2, 'ready']);
+  // the same folder by another address form is not added twice
+  assert.equal((await admin(env, 'POST', 'songs/sources', { url: 'https://drive.google.com/drive/u/0/folders/1RootFolder000' }, token, web)).status, 400);
+  // a private folder is said at once
+  const priv = await admin(env, 'POST', 'songs/sources', { url: 'https://drive.google.com/drive/folders/1Private00000' }, token, async (u) => String(u).includes('1Private') ? new Response('<a href="https://accounts.google.com/ServiceLogin">x</a>') : web(u));
+  assert.match(priv.data.indexed.error, /פרטית/);
   const found = await S.findInSources(env, 'ילד הפלא');
   assert.equal(found[0].name, 'ילד הפלא - בוני עולם.mp3');
   assert.equal((await S.findInSources(env, 'חופה'))[0].folder, 'חתונות/');
@@ -2296,7 +2303,7 @@ test('songs: a Drive folder is indexed and found by name; Drive files download; 
   assert.ok(sr.experience.some((x) => /blocked\.example: 0 הצליחו/.test(x)));
   // the tab shows sources, experience and the log; a source counts its downloads
   const tab = (await admin(env, 'GET', 'songs', null, token)).data;
-  assert.equal(tab.sources[0].ok, 1);
+  assert.equal(tab.sources.find((x) => x.id === add.data.id).ok, 1);
   assert.ok(tab.log.length >= 3);
 });
 

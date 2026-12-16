@@ -1003,6 +1003,14 @@ async function viewJobs() {
   if (run.length) setTimeout(() => { if ($('#jbList') && !main.querySelector('details[open]')) viewJobs().catch(() => {}); }, 10000);
 }
 
+function viewSongsSoon(ms) { setTimeout(() => { if ($('#sgUrl') && !$('#sgUrl').value) viewSongs().catch(() => {}); }, ms); }
+const srcStuck = (x) => x.state === 'indexing' && x.state_at && Date.now() / 1000 - x.state_at > 20 * 60;
+function srcState(x) {
+  if (x.state === 'indexing' && !srcStuck(x)) return '<span class="chip gold">קורא את התיקייה…</span><div class="small muted">התחיל ' + ago(x.state_at) + '</div>';
+  if (srcStuck(x)) return '<span class="chip danger">הקריאה נתקעה</span><div class="small muted">לחצו על קריאה מחדש</div>';
+  if (x.state === 'error' && !x.files) return '<span class="chip danger">לא נקראה</span>';
+  return num(x.files || 0) + (x.folders ? '<div class="small muted">מ-' + num(x.folders) + ' תיקיות</div>' : '') + (x.indexed_at ? '<div class="small muted">' + ago(x.indexed_at) + '</div>' : '');
+}
 async function viewSongs() {
   const r = await api('songs');
   const main = $('#main');
@@ -1025,7 +1033,7 @@ async function viewSongs() {
         r.sources.map((x) => {
           const k = SRC_KIND[x.kind] || [x.kind, ''];
           return '<tr><td><b>' + esc(x.name || '') + '</b><div class="small muted" dir="ltr" style="text-align:right;word-break:break-all">' + esc(x.url) + '</div>' + (x.note ? '<div class="small">' + esc(x.note) + '</div>' : '') + '</td>' +
-            '<td><span class="chip ' + k[1] + '">' + k[0] + '</span></td><td>' + (x.kind === 'site' ? '–' : num(x.files || 0) + (x.indexed_at ? '<div class="small muted">' + ago(x.indexed_at) + '</div>' : '')) + '</td>' +
+            '<td><span class="chip ' + k[1] + '">' + k[0] + '</span></td><td>' + (x.kind === 'site' ? '–' : srcState(x)) + '</td>' +
             '<td>' + num(x.ok) + ' / ' + (x.fail ? '<span class="chip danger">' + num(x.fail) + '</span>' : '0') + '</td>' +
             '<td class="hide-sm small">' + esc(x.last_error || '') + '</td>' +
             '<td style="white-space:nowrap">' + (x.kind !== 'site' ? '<button class="btn ghost sm" data-sfiles="' + x.id + '" title="השירים במקור">' + ic('down') + '</button><button class="btn ghost sm" data-sre="' + x.id + '" title="קריאה מחדש של התיקייה">' + ic('reset') + '</button>' : '') +
@@ -1055,13 +1063,17 @@ async function viewSongs() {
     try { out.innerHTML = showTry(await api('songs/try', { method: 'POST', body: { url } })); } catch (e) { out.innerHTML = showTry({ error: e.message }); }
   };
   $('#sgAdd').onclick = async () => {
-    const url = $('#sgUrl').value.trim(); if (!url) return;
-    $('#sgAdd').disabled = true;
+    const url = $('#sgUrl').value.trim();
+    if (!url) { out.innerHTML = showTry({ error: 'הדביקו קישור לתיקייה או לקובץ בדרייב, או לאתר' }); return; }
+    if (!/^https?:\/\//i.test(url)) { out.innerHTML = showTry({ error: 'הקישור צריך להתחיל ב-https://' }); return; }
+    const btn = $('#sgAdd'); btn.disabled = true; const was = btn.innerHTML; btn.innerHTML = ic('reset') + ' בודק את הקישור…';
+    out.innerHTML = '<div class="skel"></div>';
     try {
       const a = await api('songs/sources', { method: 'POST', body: { url, name: $('#sgName').value.trim(), note: $('#sgNote').value.trim() } });
-      toast(a.indexed && a.indexed.files != null ? 'נוסף, עם ' + a.indexed.files + ' שירים' : a.indexed && a.indexed.error ? 'נוסף, אבל קריאת התיקייה נכשלה: ' + a.indexed.error : 'נוסף');
+      if (a.indexed && a.indexed.error) { out.innerHTML = showTry({ error: 'המקור נשמר, אבל התיקייה לא נקראה: ' + a.indexed.error }); btn.disabled = false; btn.innerHTML = was; viewSongsSoon(4000); return; }
+      toast(a.indexing ? (a.again ? 'התיקייה נקראת שוב ברקע' : 'נוסף. השירים נקראים ברקע (תיקייה גדולה לוקחת כמה דקות)') : a.indexed && a.indexed.files != null ? 'נוסף, עם ' + a.indexed.files + ' שירים' : 'נוסף');
       viewSongs().catch(fail);
-    } catch (e) { fail(e); $('#sgAdd').disabled = false; }
+    } catch (e) { out.innerHTML = showTry({ error: e.message || String(e) }); btn.disabled = false; btn.innerHTML = was; }
   };
   $('#sgFind').onclick = async () => {
     const q = $('#sgQ').value.trim(); if (!q) return;
@@ -1072,9 +1084,10 @@ async function viewSongs() {
     } catch (e) { box.innerHTML = showTry({ error: e.message }); }
   };
   $('#sgQ').onkeydown = (e) => { if (e.key === 'Enter') $('#sgFind').click(); };
+  if (r.sources.some((x) => x.state === 'indexing' && !srcStuck(x))) viewSongsSoon(8000);
   $$('[data-phone]', main).forEach((b) => { b.onclick = () => openPhone(b.dataset.phone); });
   $$('[data-sdel]', main).forEach((b) => { b.onclick = async () => { if (!confirm('למחוק את המקור? (השירים שכבר הורדו נשארים)')) return; try { await api('songs/sources/' + b.dataset.sdel, { method: 'DELETE' }); toast('נמחק'); viewSongs().catch(fail); } catch (e) { fail(e); } }; });
-  $$('[data-sre]', main).forEach((b) => { b.onclick = async () => { b.disabled = true; try { const x = await api('songs/sources/' + b.dataset.sre + '/index', { method: 'POST' }); toast('נקראו ' + x.files + ' שירים'); viewSongs().catch(fail); } catch (e) { fail(e); b.disabled = false; } }; });
+  $$('[data-sre]', main).forEach((b) => { b.onclick = async () => { b.disabled = true; try { const x = await api('songs/sources/' + b.dataset.sre + '/index', { method: 'POST' }); toast(x.indexing ? 'התיקייה נקראת ברקע' : 'נקראו ' + ((x.indexed && x.indexed.files) || 0) + ' שירים'); viewSongs().catch(fail); } catch (e) { fail(e); b.disabled = false; } }; });
   $$('[data-sfiles]', main).forEach((b) => { b.onclick = async () => {
     try {
       const f = await api('songs/files?source=' + b.dataset.sfiles);

@@ -29,21 +29,49 @@ export const driveFileUrl = (id) => `https://drive.google.com/file/d/${id}/view`
 const driveDownload = (id) => `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`;
 
 /** The files of a public Drive folder (and its sub-folders, two levels): [{ id, name, folder }]. */
-export async function driveFolder(id, fetchImpl = fetch, depth = 0, path = '') {
-  const res = await fetchImpl(`https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(id)}`, { headers: UA, signal: AbortSignal.timeout(20000) });
-  if (!res.ok) throw new Error(res.status === 404 ? 'התיקייה בדרייב לא נמצאה, או שהיא לא משותפת לכל מי שיש לו את הקישור' : `דרייב החזיר ${res.status}`);
+/** One Drive folder's page: its files and sub-folders. */
+async function driveFolderPage(id, fetchImpl) {
+  let res;
+  for (let t = 0; ; t++) {
+    res = await fetchImpl(`https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(id)}`, { headers: UA, signal: AbortSignal.timeout(20000) }).catch((e) => ({ ok: false, status: 0, err: e }));
+    if (res.ok || t >= 2 || ![0, 429, 500, 502, 503].includes(res.status)) break;
+    await new Promise((r) => setTimeout(r, 1500 * (t + 1)));
+  }
+  if (!res.ok) throw new Error(res.status === 404 ? 'התיקייה בדרייב לא נמצאה, או שהיא לא משותפת לכל מי שיש לו את הקישור' : res.status ? `דרייב החזיר ${res.status}` : `אין חיבור לדרייב (${res.err?.message || 'timeout'})`);
   const html = await res.text();
   if (/accounts\.google\.com|ServiceLogin/.test(html) && !/flip-entry/.test(html)) throw new Error('התיקייה בדרייב פרטית: צריך לשתף אותה ל"כל מי שיש לו את הקישור"');
-  const out = [];
+  const files = [], folders = [];
   for (const m of html.matchAll(/<div class="flip-entry" id="entry-([\w-]+)"[\s\S]*?<a href="([^"]+)"[\s\S]*?<div class="flip-entry-title">([^<]*)<\/div>/g)) {
     const [, fid, href, raw] = m;
     const name = raw.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim();
-    if (/\/folders\//.test(href)) {
-      if (depth < 2) out.push(...(await driveFolder(fid, fetchImpl, depth + 1, `${path}${name}/`).catch(() => [])));
-    } else out.push({ id: fid, name, folder: path });
-    if (out.length >= 2000) break;
+    (/\/folders\//.test(href) ? folders : files).push({ id: fid, name });
   }
-  return out;
+  return { files, folders };
+}
+
+/**
+ * All the files of a shared Drive folder and its sub-folders (deep, several at a time): [{ id, name, folder }].
+ * With `report`, also how many folders were read and which could not be.
+ */
+export async function driveFolder(id, fetchImpl = fetch, { maxDepth = 8, limit = 6000, together = 8, report = false } = {}) {
+  const out = [], failed = [];
+  let queue = [{ id, path: '', depth: 0 }], read = 0;
+  const first_ = await driveFolderPage(id, fetchImpl); // the top folder: its error is the answer
+  read++;
+  out.push(...first_.files.map((f) => ({ ...f, folder: '' })));
+  queue = first_.folders.map((f) => ({ id: f.id, path: `${f.name}/`, depth: 1 }));
+  while (queue.length && out.length < limit) {
+    const batch = queue.splice(0, together);
+    const pages = await Promise.all(batch.map((b) => driveFolderPage(b.id, fetchImpl).then((p) => ({ b, p }), (e) => ({ b, e }))));
+    for (const { b, p, e } of pages) {
+      if (e) { failed.push(`${b.path} (${String(e.message || e).slice(0, 60)})`); continue; }
+      read++;
+      out.push(...p.files.map((f) => ({ ...f, folder: b.path })));
+      if (b.depth < maxDepth) queue.push(...p.folders.map((f) => ({ id: f.id, path: `${b.path}${f.name}/`, depth: b.depth + 1 })));
+    }
+  }
+  const files = out.slice(0, limit);
+  return report ? { files, folders: read, failed, cut: out.length >= limit || queue.length > 0 } : files;
 }
 
 // ------------------------------------------------------------------ pages and files
@@ -236,17 +264,30 @@ export async function fetchSong(env, from, fetchImpl = fetch) {
 }
 
 // ------------------------------------------------------------------ sources, index, log
-export async function addSource(env, { url, name = '', note = '', tips = '', by = '' }, fetchImpl = fetch) {
+/** A folder is read in the background (a big one takes minutes); a single file at once. */
+export async function indexLater(env, id, fetchImpl = fetch, waitCtx = null) {
+  const s = await first(env, `SELECT url FROM ai_song_sources WHERE id = ?`, Number(id));
+  if (driveLink(s?.url)?.kind !== 'folder') return { indexed: await indexSource(env, id, fetchImpl).catch((e) => ({ error: String(e?.message || e) })) };
+  // check the top folder now: a private or wrong link is said at once
+  try { await driveFolderPage(driveLink(s.url).id, fetchImpl); }
+  catch (e) { await run(env, `UPDATE ai_song_sources SET last_error = ?, state = 'error' WHERE id = ?`, String(e?.message || e).slice(0, 300), Number(id)); return { indexed: { error: String(e?.message || e) } }; }
+  await run(env, `UPDATE ai_song_sources SET state = 'indexing', state_at = ?, last_error = NULL WHERE id = ?`, nowSec(), Number(id));
+  const { startBackground } = await import('./jobs.js');
+  await startBackground(env, waitCtx || { fetchImpl }, { kind: 'index', phone: '', what: `קריאת תיקיית דרייב (מקור ${id})`, payload: { source: Number(id) } });
+  return { indexing: true };
+}
+
+export async function addSource(env, { url, name = '', note = '', tips = '', by = '' }, fetchImpl = fetch, waitCtx = null) {
   const u = String(url || '').trim();
   if (!/^https?:\/\//i.test(u)) throw new Error('צריך כתובת מלאה (https://...)');
   const d = driveLink(u);
   const kind = d ? `drive_${d.kind}` : 'site';
-  const old = await first(env, `SELECT id FROM ai_song_sources WHERE url = ?`, u);
-  if (old) throw new Error(`המקור כבר קיים (${old.id})`);
+  const old = await first(env, `SELECT id, files, state FROM ai_song_sources WHERE url = ? OR (? <> '' AND url LIKE ?)`, u, d?.id || '', `%${d?.id || '#'}%`);
+  if (old && d && !old.files && old.state !== 'indexing') return { id: old.id, kind, again: true, ...(await indexLater(env, old.id, fetchImpl, waitCtx)) };
+  if (old) throw new Error(old.state === 'indexing' ? 'המקור כבר קיים, והתיקייה נקראת עכשיו' : `המקור כבר קיים (${old.id})`);
   const id = (await run(env, `INSERT INTO ai_song_sources (url, kind, name, note, tips, added_by, at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
     u, kind, String(name || '').slice(0, 120) || (d ? 'דרייב' : siteOf(u)), String(note || '').slice(0, 500), String(tips || '').slice(0, 500), String(by || ''), nowSec())).meta.last_row_id;
-  const indexed = d ? await indexSource(env, id, fetchImpl).catch((e) => ({ error: String(e?.message || e) })) : null;
-  return { id, kind, ...(indexed ? { indexed } : {}) };
+  return { id, kind, ...(d ? await indexLater(env, id, fetchImpl, waitCtx) : {}) };
 }
 
 /** Reads a Drive source again: its files go to the index. */
@@ -255,21 +296,27 @@ export async function indexSource(env, id, fetchImpl = fetch) {
   if (!s) throw new Error('המקור לא נמצא');
   const d = driveLink(s.url);
   if (!d) return { files: 0 };
-  let files;
+  let files, info = { folders: 1, failed: [], cut: false };
+  await run(env, `UPDATE ai_song_sources SET state = 'indexing', state_at = ? WHERE id = ?`, nowSec(), s.id);
   try {
-    files = d.kind === 'folder' ? (await driveFolder(d.id, fetchImpl)).filter((f) => AUDIO_EXT.test(f.name) || !/\.\w{2,4}$/.test(f.name)) : [{ id: d.id, name: s.name || 'קובץ מדרייב', folder: '' }];
+    if (d.kind === 'folder') {
+      info = await driveFolder(d.id, fetchImpl, { report: true });
+      files = info.files.filter((f) => AUDIO_EXT.test(f.name) || !/\.\w{2,4}$/.test(f.name));
+      if (!files.length) throw new Error(info.files.length ? `בתיקייה יש ${info.files.length} קבצים, אבל אף אחד מהם אינו קובץ שמע` : 'התיקייה ריקה');
+    } else files = [{ id: d.id, name: s.name || 'קובץ מדרייב', folder: '' }];
   } catch (e) {
-    await run(env, `UPDATE ai_song_sources SET last_error = ?, last_at = ? WHERE id = ?`, String(e?.message || e).slice(0, 300), nowSec(), s.id);
+    await run(env, `UPDATE ai_song_sources SET last_error = ?, last_at = ?, state = 'error' WHERE id = ?`, String(e?.message || e).slice(0, 300), nowSec(), s.id);
     throw e;
   }
   await run(env, `DELETE FROM ai_song_files WHERE source_id = ?`, s.id);
-  for (let i = 0; i < files.length; i += 40) {
-    const part = files.slice(i, i + 40);
+  for (let i = 0; i < files.length; i += 18) {
+    const part = files.slice(i, i + 18);
     await run(env, `INSERT INTO ai_song_files (source_id, name, folder, url, at) VALUES ${part.map(() => '(?, ?, ?, ?, ?)').join(', ')}`,
       ...part.flatMap((f) => [s.id, f.name.slice(0, 200), f.folder.slice(0, 200), driveFileUrl(f.id), nowSec()]));
   }
-  await run(env, `UPDATE ai_song_sources SET indexed_at = ?, files = ?, last_error = NULL WHERE id = ?`, nowSec(), files.length, s.id);
-  return { files: files.length };
+  const warn = info.failed.length ? `${info.failed.length} תיקיות לא נקראו: ${info.failed.slice(0, 5).join(', ')}` : info.cut ? 'התיקייה גדולה מאוד: נקראו רק חלק מהקבצים' : null;
+  await run(env, `UPDATE ai_song_sources SET indexed_at = ?, files = ?, folders = ?, last_error = ?, state = 'ready' WHERE id = ?`, nowSec(), files.length, info.folders, warn, s.id);
+  return { files: files.length, folders: info.folders, ...(warn ? { warning: warn } : {}) };
 }
 
 const norm = (s) => String(s || '').toLowerCase().replace(/["'׳״`´\-_.,()]/g, ' ').replace(/\s+/g, ' ').trim();

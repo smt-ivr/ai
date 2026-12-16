@@ -823,7 +823,8 @@ const ROUTES = [
   ['POST', /^songs\/sources$/, async (env, req, url, m, ctx) => {
     const S = await import('./songs.js');
     const b = await body(req);
-    try { return json(await S.addSource(env, { url: b.url, name: b.name, note: b.note, tips: b.tips, by: 'admin' }, ctx.fetchImpl)); }
+    const wait = { fetchImpl: ctx.fetchImpl, ...(ctx.ctx?.waitUntil ? { waitUntil: (w) => ctx.ctx.waitUntil(w) } : {}) };
+    try { return json(await S.addSource(env, { url: b.url, name: b.name, note: b.note, tips: b.tips, by: 'admin' }, ctx.fetchImpl, wait)); }
     catch (e) { throw new HttpError(400, String(e?.message || e)); }
   }],
   ['PUT', /^songs\/sources\/(\d+)$/, async (env, req, url, m) => {
@@ -838,7 +839,8 @@ const ROUTES = [
   }],
   ['POST', /^songs\/sources\/(\d+)\/index$/, async (env, req, url, m, ctx) => {
     const S = await import('./songs.js');
-    try { return json(await S.indexSource(env, +m[1], ctx.fetchImpl)); } catch (e) { throw new HttpError(400, String(e?.message || e)); }
+    const wait = { fetchImpl: ctx.fetchImpl, ...(ctx.ctx?.waitUntil ? { waitUntil: (w) => ctx.ctx.waitUntil(w) } : {}) };
+    try { const r = await S.indexLater(env, +m[1], ctx.fetchImpl, wait); if (r.indexed?.error) throw new Error(r.indexed.error); return json(r); } catch (e) { throw new HttpError(400, String(e?.message || e)); }
   }],
   ['GET', /^songs\/files$/, async (env, req, url) => {
     const S = await import('./songs.js');
