@@ -6,7 +6,7 @@ import { describeAudio, readUrl, searchSongs, searchWeb, VOICES } from './gemini
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
 import { addMaterial, getMaterial, keepAudio, listMaterials } from './files.js';
-import { logIssue, underRoot, argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog, locateWebAudio, downloadWebAudio } from './files.js';
+import { logIssue, underRoot, argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog, downloadWebAudio } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
 import { tzintukTime, readExtIni, writeExtIni } from './tzintuk.js';
@@ -704,7 +704,7 @@ export const CALL_NOTE = [
 
 const CALL_DECLARATIONS = [
   { name: 'read_url', description: 'קריאת דף אינטרנט ציבורי (בלי כניסה עם סיסמה) וסיכום מה כתוב בו לפי הבקשה.', parameters: { type: 'OBJECT', properties: { url: { type: 'STRING', description: 'כתובת האתר, למשל ynet.co.il או כתובת מלאה' }, request: { type: 'STRING', description: 'מה לחפש או לסכם בדף' } }, required: ['url'] } },
-  { name: 'find_song', description: 'חיפוש שירים ומוזיקה ברשת והורדה שלהם לחומרים של הלקוח (למשל למוזיקת רקע להודעה). action=search עם query: מחזיר דפים שנמצאו. action=download עם url (דף או קובץ): מוריד את קובץ השמע ושומר אותו בחומרים (lib:<מספר>), ואז אפשר להשתמש בו כמקור או כמוזיקת רקע ב-audio_job. חיפוש והורדה של שירים לעבודה על המערכת הם חלק מהעבודה, גם כשהשיחה מוגבלת לנושא.', parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['search', 'download'] }, query: { type: 'STRING', description: 'בחיפוש: שם השיר, הזמר או האלבום, וסגנון' }, url: { type: 'STRING', description: 'בהורדה: כתובת הדף או הקובץ, מתוצאות החיפוש או שהלקוח אמר' }, pick: { type: 'INTEGER', description: 'בהורדה, כשבדף יש כמה קבצים: מספר הקובץ מהרשימה' }, name: { type: 'STRING', description: 'בהורדה: שם לשמירה בחומרים' } }, required: ['action'] } },
+  { name: 'find_song', description: 'חיפוש שירים ומוזיקה והורדה שלהם לחומרים של הלקוח (למשל למוזיקת רקע להודעה). action=search עם query: מחפש קודם במקורות שלנו (תיקיות דרייב ואתרים שנשמרו) ואז ברשת, ומחזיר גם מה למדנו על כל אתר. action=add_source: שמירת קישור דרייב או אתר כמקור קבוע (כשהלקוח נותן קישור כזה). action=download עם url (דף או קובץ): מוריד את קובץ השמע ושומר אותו בחומרים (lib:<מספר>), ואז אפשר להשתמש בו כמקור או כמוזיקת רקע ב-audio_job. חיפוש והורדה של שירים לעבודה על המערכת הם חלק מהעבודה, גם כשהשיחה מוגבלת לנושא.', parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['search', 'download', 'add_source'] }, query: { type: 'STRING', description: 'בחיפוש: שם השיר, הזמר או האלבום, וסגנון' }, url: { type: 'STRING', description: 'בהורדה: כתובת הדף, הקובץ או קישור דרייב (קובץ או תיקייה). ב-add_source: קישור דרייב או אתר שכדאי לחפש בו' }, note: { type: 'STRING', description: 'ב-add_source: מה יש שם (לא חובה)' }, web: { type: 'BOOLEAN', description: 'בחיפוש: false = רק במקורות שלנו' }, pick: { type: 'INTEGER', description: 'בהורדה, כשבדף יש כמה קבצים: מספר הקובץ מהרשימה' }, name: { type: 'STRING', description: 'בהורדה: שם לשמירה בחומרים' } }, required: ['action'] } },
   { name: 'web_search', description: 'חיפוש מידע עדכני ברשת (Google). מחזיר את העובדות שנמצאו.', parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: 'מה לחפש, כולל מקום ותאריך כשצריך' } }, required: ['query'] } },
   { name: 'end_call', description: 'ניתוק השיחה אחרי התשובה הנוכחית (שתכלול משפט פרידה).', parameters: { type: 'OBJECT', properties: {} } },
   { name: 'new_conversation', description: 'התחלת שיחה חדשה מההתחלה אחרי התשובה הנוכחית.', parameters: { type: 'OBJECT', properties: {} } },
@@ -918,16 +918,37 @@ export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, pho
       }
       if (name === 'find_song') {
         if (!canDownload) throw new Error('אין לך הרשאה לחפש ולהוריד שירים מהרשת. אפשר לבקש מהמנהל (report_to_admin)');
-        if (args.action === 'download') {
-          const at = await locateWebAudio(args.url, { pick: args.pick, find: args.name || '', fetchImpl });
-          if (!at.from) return at;
-          if (at.got || !callId || noCall) return { ...(await downloadWebAudio(env, { phone, from: at.from, got: at.got, name: args.name, fetchImpl })), note: 'נשמר בחומרים. אפשר לשלב אותו כמקור או כמוזיקת רקע ב-audio_job (lib:<מספר>)' };
-          await startBackground(env, ctx && { waitUntil: (x) => ctx.waitUntil(x), fetchImpl }, { kind: 'song', phone, callId, what: `הורדת ${args.name || 'שיר'}`, payload: { from: at.from, name: args.name || '' } });
-          return { downloading: true, from: at.from, ...(await ringNote(phone)) };
+        const S = await import('./songs.js');
+        const bgCtx = ctx && { waitUntil: (x) => ctx.waitUntil(x), fetchImpl };
+        if (args.action === 'add_source') {
+          const r = await S.addSource(env, { url: args.url, name: args.name, note: args.note, by: phone || who }, fetchImpl);
+          return { added: true, ...r, note: r.indexed?.files ? `נוספו ${r.indexed.files} שירים מהתיקייה, ואפשר לחפש בהם לפי שם` : 'המקור נשמר. בחיפושים הבאים הוא ייבדק קודם' };
         }
-        const r = await searchSongs({ key, cfg, query: String(args.query ?? '').slice(0, 300), fetchImpl });
-        state.tokens += r.tokens;
-        return { found: r.text, pages: r.pages, note: 'לכל דף אפשר לנסות action=download עם ה-url. אם אין בו קובץ, נסה דף אחר' };
+        if (args.action === 'download') {
+          const inCall = !!callId && !noCall;
+          let at;
+          try { at = await S.locateSong(env, args.url, { pick: args.pick, find: args.name || '', browser: !inCall, fetchImpl }); }
+          catch (e) { await S.logSong(env, { phone, action: 'download', query: args.name || '', url: args.url, ok: false, detail: String(e?.message || e) }); throw e; }
+          if (at.needs_browser) {
+            // the site blocks plain requests: a real browser, in the background
+            await startBackground(env, bgCtx, { kind: 'song', phone, callId, what: `הורדת ${args.name || 'שיר'}`, payload: { url: args.url, name: args.name || '', pick: args.pick || 0, locate: true } });
+            return { downloading: true, via: 'דפדפן', ...(await ringNote(phone)), note2: 'האתר חוסם הורדה רגילה, אז נכנסים אליו עם דפדפן אמיתי ברקע. אם יימצאו כמה קבצים, תקבל את הרשימה ותשאל איזה' };
+          }
+          if (!at.from) return at;
+          if (at.got || !inCall) return { ...(await downloadWebAudio(env, { phone, from: at.from, got: at.got, name: args.name || at.name, fetchImpl })), note: 'נשמר בחומרים. אמור מאיזה אתר (site) הוא הורד, ואפשר לשלב אותו כמקור או כמוזיקת רקע ב-audio_job (lib:<מספר>)' };
+          await startBackground(env, bgCtx, { kind: 'song', phone, callId, what: `הורדת ${args.name || at.name || 'שיר'}`, payload: { from: at.from, name: args.name || at.name || '' } });
+          return { downloading: true, from: at.from, site: S.siteOf(at.from), ...(await ringNote(phone)) };
+        }
+        const q = String(args.query ?? '').slice(0, 300);
+        const [mine, hints] = await Promise.all([S.findInSources(env, q), S.songHints(env)]);
+        let web = null;
+        if (args.web !== false) { web = await searchSongs({ key, cfg, query: q, fetchImpl }).catch((e) => ({ text: `החיפוש ברשת נכשל: ${e?.message || e}`, pages: [], tokens: 0 })); state.tokens += web.tokens; }
+        await S.logSong(env, { phone, action: 'search', query: q, ok: !!(mine.length || web?.pages?.length), detail: `${mine.length} במקורות, ${web?.pages?.length || 0} ברשת` });
+        return {
+          in_our_sources: mine, ...(web ? { web_found: web.text, web_pages: web.pages } : {}),
+          our_sources: hints.sources, experience: hints.experience,
+          note: 'קודם השירים שבמקורות שלנו (in_our_sources): הם בטוחים להורדה. אחר כך דפים מהרשת: העדף אתרים שהצליחו (experience), ונסה download עם ה-url. דף בלי קובץ מחזיר קישורים: היכנס לדף השיר או האלבום. לעולם אל תאמר מאיזה אתר שיר הורד בלי שזה כתוב בתוצאה.',
+        };
       }
       if (name === 'web_search') {
         if (!cfg.webSearch) throw new Error('החיפוש ברשת כבוי');

@@ -491,90 +491,36 @@ export async function saveMailTakes(env, { phone, msgId, attachments, fetchImpl 
   return ids;
 }
 
-// ------------------------------------------------------------------ songs from the web
-const AUDIO_EXT = /\.(mp3|wav|m4a|ogg|oga|aac|flac|opus|wma)(\?|#|$)/i;
-const MAX_WEB_AUDIO = 25 * 1024 * 1024;
-const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36' };
-
-/** The audio files a page links to or embeds, the likely ones first. */
-export function audioLinks(html, base) {
-  const found = new Set();
-  const add = (u) => { try { const x = new URL(u.replace(/&amp;/g, '&'), base).href; if (/^https?:/.test(x)) found.add(x); } catch { /* not a link */ } };
-  for (const m of html.matchAll(/<(?:audio|source)\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) add(m[1]);
-  for (const m of html.matchAll(/\b(?:href|src|data-src|data-url|content)\s*=\s*["']([^"']+)["']/gi)) if (AUDIO_EXT.test(m[1])) add(m[1]);
-  for (const m of html.matchAll(/https?:\\?\/\\?\/[^"'\s<>]+?\.(?:mp3|m4a|ogg|wav)\b[^"'\s<>]*/gi)) add(m[0].replace(/\\\//g, '/'));
-  return [...found].sort((a, b) => (/\.mp3/i.test(b) ? 1 : 0) - (/\.mp3/i.test(a) ? 1 : 0)).slice(0, 20);
-}
-
-async function fetchCapped(url, fetchImpl) {
-  const res = await fetchImpl(url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(30000) });
-  if (!res.ok) throw new Error(`האתר החזיר ${res.status}`);
-  const len = +(res.headers.get('content-length') || 0);
-  if (len > MAX_WEB_AUDIO) throw new Error(`הקובץ גדול מדי (${Math.round(len / 1048576)}MB, עד 25MB)`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  if (bytes.length > MAX_WEB_AUDIO) throw new Error('הקובץ גדול מדי (עד 25MB)');
-  return { bytes, type: String(res.headers.get('content-type') || '').toLowerCase(), url: res.url || url };
-}
-const isAudio = (r) => /^audio\/|application\/octet-stream|video\/mp4/.test(r.type) || (AUDIO_EXT.test(r.url) && !/html/.test(r.type));
-
-/** The links of a page that may lead to a song (an album or song page), for going one step deeper. */
-function pageLinks(html, base) {
-  const out = [], seen = new Set();
-  for (const m of html.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]{0,300}?)<\/a>/gi)) {
-    const text = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-    let url;
-    try { url = new URL(m[1].replace(/&amp;/g, '&'), base).href; } catch { continue; }
-    if (!/^https?:/.test(url) || text.length < 3 || seen.has(url) || url === base) continue;
-    seen.add(url);
-    out.push({ text: text.slice(0, 90), url });
-  }
-  return out;
-}
-
-/**
- * Where the song of a link is: { from } (a file to download), { choose } (several files on the page),
- * or { links } (no file on the page: its links, to go one step deeper). A file fetched on the way is kept (got).
- */
-export async function locateWebAudio(url, { pick = 0, find = '', fetchImpl = fetch } = {}) {
-  if (!/^https?:\/\//i.test(String(url || ''))) throw new Error('צריך כתובת מלאה (https://...)');
-  if (AUDIO_EXT.test(url)) return { from: String(url) };
-  const r = await fetchCapped(String(url), fetchImpl);
-  if (isAudio(r)) return { from: r.url, got: r };
-  if (!/html|text/.test(r.type)) throw new Error(`בכתובת הזו אין קובץ שמע (${r.type || 'סוג לא ידוע'})`);
-  const html = new TextDecoder().decode(r.bytes);
-  const links = audioLinks(html, r.url);
-  if (!links.length) {
-    const words = String(find || '').split(/\s+/).filter((w) => w.length > 1);
-    const all_ = pageLinks(html, r.url);
-    const hits = words.length ? all_.filter((l) => words.some((w) => l.text.includes(w))) : [];
-    return { links: (hits.length ? hits : all_).slice(0, 25), page: r.url, note: 'בדף הזה אין קובץ שמע. אלה הקישורים שבו: בחר דף של שיר או אלבום שמתאים לבקשה, והפעל download עם הכתובת שלו' };
-  }
-  if (links.length > 1 && !pick) {
-    const files = links.slice(0, 15).map((l, i) => ({ pick: i + 1, file: decodeURIComponent(l.split('/').pop().split('?')[0]).slice(0, 80) }));
-    return { choose: true, page: r.url, files, note: 'בדף יש כמה קבצים. אמור את השמות ושאל איזה להוריד, ואז הפעל שוב עם אותה כתובת ועם pick' };
-  }
-  return { from: links[Math.max(0, Math.min(links.length - 1, (Number(pick) || 1) - 1))] };
-}
-
-/** Downloads a song file (or uses one already fetched) into the client's materials. */
+// ------------------------------------------------------------------ songs from the web (src/songs.js)
+/** Downloads a song (a file found by locateSong) into the client's materials. */
 export async function downloadWebAudio(env, { phone, from, got = null, name = '', fetchImpl = fetch }) {
+  const { fetchSong, isAudio, logSong, siteOf } = await import('./songs.js');
   const own = await yemotToken(env);
   if (!own) throw new Error('לא הוגדר חיבור לימות המשיח');
-  const r = got || (await fetchCapped(from, fetchImpl));
-  if (!isAudio(r)) throw new Error('הקישור לא הוביל לקובץ שמע (אולי צריך להיכנס לאתר כדי להוריד)');
-  const file = decodeURIComponent(String(r.url || from).split('/').filter(Boolean).pop()?.split('?')[0] || 'song').slice(0, 80);
-  const title = String(name || '').trim() || (/^download$/i.test(file) ? 'שיר מהרשת' : file.replace(/\.\w{2,4}$/, ''));
-  const key = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const path = await upload(own, `/aiq/web_${key}`, r.bytes, fetchImpl, r.type && !/octet/.test(r.type) ? r.type.split(';')[0] : 'audio/mpeg', /\.\w{2,4}$/.test(file) ? file : `${file}.mp3`);
-  const take = await saveTake(env, { phone, callId: `web:${key}`, qName: 'a1', path, material: false });
-  const id = await addMaterial(env, { phone, kind: 'audio', name: title, origin: 'web', path, ref: `take:${take}`, note: `הורד מ-${from}`.slice(0, 500) });
-  return { saved: true, material: `lib:${id}`, name: title, from, mb: Math.round(r.bytes.length / 104857.6) / 10 };
+  const t0 = Date.now();
+  try {
+    const r = got || (await fetchSong(env, from, fetchImpl));
+    if (!isAudio(r)) throw new Error('הקישור לא הוביל לקובץ שמע (אולי צריך להיכנס לאתר כדי להוריד)');
+    const real = r.fname || decodeURIComponent(String(r.url || from).split('#').pop().split('/').filter(Boolean).pop()?.split('?')[0] || '');
+    const file = (/\.\w{2,4}$/.test(real) ? real : '').slice(0, 80);
+    const title = String(name || '').trim() || (file ? file.replace(/\.\w{2,4}$/, '') : 'שיר מהרשת');
+    const key = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const path = await upload(own, `/aiq/web_${key}`, r.bytes, fetchImpl, r.type && !/octet|binary/.test(r.type) ? r.type.split(';')[0] : 'audio/mpeg', file || 'song.mp3', Math.max(20000, Math.ceil(r.bytes.length / 1e6) * 4000));
+    const take = await saveTake(env, { phone, callId: `web:${key}`, qName: 'a1', path, material: false });
+    const site = siteOf(from);
+    const id = await addMaterial(env, { phone, kind: 'audio', name: title, origin: 'web', path, ref: `take:${take}`, note: `הורד מהאתר ${site}: ${from}`.slice(0, 500) });
+    await logSong(env, { phone, action: 'download', query: title, url: from, ok: true, detail: `lib:${id}, ${Math.round(r.bytes.length / 104857.6) / 10}MB`, ms: Date.now() - t0 });
+    return { saved: true, material: `lib:${id}`, name: title, site, from, mb: Math.round(r.bytes.length / 104857.6) / 10 };
+  } catch (e) {
+    await logSong(env, { phone, action: 'download', query: name, url: from, ok: false, detail: String(e?.message || e), ms: Date.now() - t0 });
+    throw e;
+  }
 }
 
 /** Locate and download at once (no background): for tests and the admin page. */
 export async function saveWebAudio(env, { phone, url, name, pick = 0, find = '', fetchImpl = fetch }) {
-  const at = await locateWebAudio(url, { pick, find, fetchImpl });
+  const { locateSong } = await import('./songs.js');
+  const at = await locateSong(env, url, { pick, find, fetchImpl });
   if (!at.from) return at;
-  return downloadWebAudio(env, { phone, from: at.from, got: at.got, name, fetchImpl });
+  return downloadWebAudio(env, { phone, from: at.from, got: at.got, name: name || at.name, fetchImpl });
 }
-

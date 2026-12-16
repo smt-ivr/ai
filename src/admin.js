@@ -796,6 +796,51 @@ const ROUTES = [
   ['PUT', /^systems\/(\d+)$/, async (env, req, url, m, ctx) => json(await saveSystem(env, +m[1], await body(req), ctx.fetchImpl))],
   ['DELETE', /^systems\/(\d+)$/, async (env, req, url, m) => { await run(env, `DELETE FROM ai_systems WHERE id = ?`, +m[1]); return json({ ok: true }); }],
   // ---- messages to the admin (requests, missing abilities, faults)
+  // songs: sources (Drive, sites), the index of the Drive files, what was learned, and every try
+  ['GET', /^songs$/, async (env) => {
+    const S = await import('./songs.js');
+    const [sources, experience, log] = await Promise.all([
+      all(env, `SELECT * FROM ai_song_sources ORDER BY id DESC`),
+      S.siteExperience(env, 120),
+      all(env, `SELECT l.*, p.name AS who FROM ai_song_log l LEFT JOIN ai_phones p ON p.phone = l.phone ORDER BY l.id DESC LIMIT 150`),
+    ]);
+    return json({ sources, experience, log });
+  }],
+  ['POST', /^songs\/sources$/, async (env, req, url, m, ctx) => {
+    const S = await import('./songs.js');
+    const b = await body(req);
+    try { return json(await S.addSource(env, { url: b.url, name: b.name, note: b.note, tips: b.tips, by: 'admin' }, ctx.fetchImpl)); }
+    catch (e) { throw new HttpError(400, String(e?.message || e)); }
+  }],
+  ['PUT', /^songs\/sources\/(\d+)$/, async (env, req, url, m) => {
+    const b = await body(req);
+    await run(env, `UPDATE ai_song_sources SET name = ?, note = ?, tips = ? WHERE id = ?`, String(b.name || '').slice(0, 120), String(b.note || '').slice(0, 500), String(b.tips || '').slice(0, 500), +m[1]);
+    return json({ ok: true });
+  }],
+  ['DELETE', /^songs\/sources\/(\d+)$/, async (env, req, url, m) => {
+    await run(env, `DELETE FROM ai_song_files WHERE source_id = ?`, +m[1]);
+    await run(env, `DELETE FROM ai_song_sources WHERE id = ?`, +m[1]);
+    return json({ ok: true });
+  }],
+  ['POST', /^songs\/sources\/(\d+)\/index$/, async (env, req, url, m, ctx) => {
+    const S = await import('./songs.js');
+    try { return json(await S.indexSource(env, +m[1], ctx.fetchImpl)); } catch (e) { throw new HttpError(400, String(e?.message || e)); }
+  }],
+  ['GET', /^songs\/files$/, async (env, req, url) => {
+    const S = await import('./songs.js');
+    const q = url.searchParams.get('q') || '';
+    const sid = +url.searchParams.get('source') || 0;
+    if (sid) return json(await all(env, `SELECT name, folder, url FROM ai_song_files WHERE source_id = ? ORDER BY folder, name LIMIT 500`, sid));
+    return json(q ? await S.findInSources(env, q, 50) : []);
+  }],
+  // a link checked without downloading: what the line finds there
+  ['POST', /^songs\/try$/, async (env, req, url, m, ctx) => {
+    const S = await import('./songs.js');
+    const b = await body(req);
+    const t0 = Date.now();
+    try { return json({ ...(await S.locateSong(env, b.url, { pick: b.pick, find: b.find || '', fetchImpl: ctx.fetchImpl })), ms: Date.now() - t0 }); }
+    catch (e) { return json({ error: String(e?.message || e), ms: Date.now() - t0 }); }
+  }],
   ['GET', /^reports$/, async (env, req, url) => json(await listReports(env, { status: ['open', 'done', 'all'].includes(url.searchParams.get('status')) ? url.searchParams.get('status') : 'open', limit: 200 }))],
   ['POST', /^reports\/(\d+)\/answer$/, async (env, req, url, m) => {
     try { return json(await answerReport(env, +m[1], (await body(req)).answer, 'admin page')); } catch (e) { throw new HttpError(400, String(e?.message || e)); }

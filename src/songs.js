@@ -1,0 +1,263 @@
+// Songs from the web, and what the line learns about where to find them.
+//
+// Sources (ai_song_sources): Google Drive folders and files, and sites, added on the admin page (the "שירים"
+// tab) or by a caller who may download songs. A Drive folder is indexed (ai_song_files: every audio file in it
+// and its sub-folders), so a song in it is found by name, before the web.
+// Every search and download is written down (ai_song_log): which site worked, which blocked, and why. The AI
+// gets that experience with every search, and the admin sees it in the tab.
+// A site that blocks plain requests (403, a challenge page) or builds its player with JavaScript is opened in a
+// real browser (Cloudflare Browser Rendering), which also downloads the file when a plain request is refused.
+import { all, first, nowSec, run } from './data.js';
+
+export const AUDIO_EXT = /\.(mp3|wav|m4a|ogg|oga|aac|flac|opus|wma)(\?|#|$)/i;
+export const MAX_SONG = 45 * 1024 * 1024; // the file and its copy for the upload stay within the 128MB of memory
+const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', 'Accept-Language': 'he-IL,he;q=0.9,en;q=0.8' };
+
+export const siteOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
+
+// ------------------------------------------------------------------ Google Drive
+/** A Drive link: { kind: 'file' | 'folder', id } or null. */
+export function driveLink(url) {
+  const u = String(url || '');
+  if (!/(^|\.)google\.com\//.test(u.replace(/^https?:\/\//, '').split('?')[0] + '/') && !/drive\.google|docs\.google|drive\.usercontent/.test(u)) return null;
+  let m = /\/folders\/([\w-]{10,})/.exec(u) || /[?&]id=([\w-]{10,})/.exec(u.includes('folderview') ? u : '');
+  if (m) return { kind: 'folder', id: m[1] };
+  m = /\/file\/d\/([\w-]{10,})/.exec(u) || /[?&]id=([\w-]{10,})/.exec(u);
+  return m ? { kind: 'file', id: m[1] } : null;
+}
+export const driveFileUrl = (id) => `https://drive.google.com/file/d/${id}/view`;
+const driveDownload = (id) => `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`;
+
+/** The files of a public Drive folder (and its sub-folders, two levels): [{ id, name, folder }]. */
+export async function driveFolder(id, fetchImpl = fetch, depth = 0, path = '') {
+  const res = await fetchImpl(`https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(id)}`, { headers: UA, signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error(res.status === 404 ? 'התיקייה בדרייב לא נמצאה, או שהיא לא משותפת לכל מי שיש לו את הקישור' : `דרייב החזיר ${res.status}`);
+  const html = await res.text();
+  if (/accounts\.google\.com|ServiceLogin/.test(html) && !/flip-entry/.test(html)) throw new Error('התיקייה בדרייב פרטית: צריך לשתף אותה ל"כל מי שיש לו את הקישור"');
+  const out = [];
+  for (const m of html.matchAll(/<div class="flip-entry" id="entry-([\w-]+)"[\s\S]*?<a href="([^"]+)"[\s\S]*?<div class="flip-entry-title">([^<]*)<\/div>/g)) {
+    const [, fid, href, raw] = m;
+    const name = raw.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim();
+    if (/\/folders\//.test(href)) {
+      if (depth < 2) out.push(...(await driveFolder(fid, fetchImpl, depth + 1, `${path}${name}/`).catch(() => [])));
+    } else out.push({ id: fid, name, folder: path });
+    if (out.length >= 2000) break;
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ pages and files
+async function fetchCapped(url, fetchImpl) {
+  const res = await fetchImpl(url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(60000) });
+  if (!res.ok) { const e = new Error(`האתר החזיר ${res.status}${res.status === 403 ? ' (חוסם גישה אוטומטית)' : ''}`); e.status = res.status; throw e; }
+  const len = +(res.headers.get('content-length') || 0);
+  if (len > MAX_SONG) throw new Error(`הקובץ גדול מדי (${Math.round(len / 1048576)}MB, עד ${MAX_SONG / 1048576}MB)`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.length > MAX_SONG) throw new Error(`הקובץ גדול מדי (עד ${MAX_SONG / 1048576}MB)`);
+  const cd = res.headers.get('content-disposition') || '';
+  const fname = /filename\*=UTF-8''([^;]+)/i.exec(cd)?.[1] || /filename="?([^";]+)"?/i.exec(cd)?.[1] || '';
+  return { bytes, type: String(res.headers.get('content-type') || '').toLowerCase(), url: res.url || url, fname: fname ? decodeURIComponent(fname) : '' };
+}
+export const isAudio = (r) => /^audio\/|application\/octet-stream|video\/mp4|binary/.test(r.type) || (AUDIO_EXT.test(r.url) && !/html/.test(r.type));
+const blocked = (e) => [401, 403, 429, 503].includes(e?.status) || /challenge|cloudflare|captcha/i.test(String(e?.message || ''));
+
+/** The audio files a page links to or embeds, the likely ones first. */
+export function audioLinks(html, base) {
+  const found = new Set();
+  const add = (u) => { try { const x = new URL(u.replace(/&amp;/g, '&'), base).href; if (/^https?:/.test(x)) found.add(x); } catch { /* not a link */ } };
+  for (const m of html.matchAll(/<(?:audio|source)\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) add(m[1]);
+  for (const m of html.matchAll(/\b(?:href|src|data-src|data-url|data-file|data-audio|content)\s*=\s*["']([^"']+)["']/gi)) if (AUDIO_EXT.test(m[1])) add(m[1]);
+  for (const m of html.matchAll(/https?:\\?\/\\?\/[^"'\s<>]+?\.(?:mp3|m4a|ogg|wav)\b[^"'\s<>]*/gi)) add(m[0].replace(/\\\//g, '/'));
+  for (const m of html.matchAll(/https?:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^"'\s<>]*id=)[\w-]{10,}/gi)) add(m[0]);
+  return [...found].sort((a, b) => (/\.mp3/i.test(b) ? 1 : 0) - (/\.mp3/i.test(a) ? 1 : 0)).slice(0, 25);
+}
+
+/** The links of a page that may lead to a song (an album or song page), for going one step deeper. */
+export function pageLinks(html, base) {
+  const out = [], seen = new Set();
+  for (const m of html.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]{0,300}?)<\/a>/gi)) {
+    const text = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    let url;
+    try { url = new URL(m[1].replace(/&amp;/g, '&'), base).href; } catch { continue; }
+    if (!/^https?:/.test(url) || text.length < 3 || seen.has(url) || url === base) continue;
+    seen.add(url);
+    out.push({ text: text.slice(0, 90), url });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ the real browser (blocked sites)
+async function withBrowser(env, fn) {
+  if (!env.BROWSER) throw new Error('האתר חוסם גישה אוטומטית, ואין דפדפן מחובר');
+  const m = await import('@cloudflare/puppeteer');
+  const puppeteer = m.default || m;
+  const browser = await puppeteer.launch(env.BROWSER);
+  try {
+    const page = await browser.newPage();
+    await page.setUserAgent(UA['User-Agent']);
+    return await fn(page);
+  } finally { await browser.close().catch(() => {}); }
+}
+
+/** A page as a browser sees it: its HTML after the scripts ran, and the audio it loaded on the way. */
+export async function browsePage(env, url) {
+  return withBrowser(env, async (page) => {
+    const heard = new Set();
+    page.on('response', (r) => { const t = String(r.headers()['content-type'] || ''); if (/^audio\//.test(t) || AUDIO_EXT.test(r.url())) heard.add(r.url()); });
+    await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 }).catch(() => {});
+    // a play button may load the file only when pressed
+    await page.evaluate(() => { const b = document.querySelector('audio, .play, [class*="play"], button[aria-label*="Play"], button[title*="נגן"]'); if (b && b.tagName !== 'AUDIO') b.click(); }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 2500));
+    const html = await page.content();
+    return { html, url: page.url(), heard: [...heard] };
+  });
+}
+
+/** A file downloaded through the browser (when the site refuses plain requests). */
+async function browserFile(env, url) {
+  return withBrowser(env, async (page) => {
+    const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    if (!res || !res.ok()) throw new Error(`האתר החזיר ${res?.status?.() || 'שגיאה'} גם בדפדפן`);
+    const bytes = new Uint8Array(await res.buffer());
+    if (bytes.length > MAX_SONG) throw new Error(`הקובץ גדול מדי (עד ${MAX_SONG / 1048576}MB)`);
+    return { bytes, type: String(res.headers()['content-type'] || '').toLowerCase(), url: res.url(), fname: '' };
+  });
+}
+
+/**
+ * Where the song of a link is: { from } (a file to download), { choose } (several files on the page), or
+ * { links } (no file on the page: its links, to go one step deeper). A file fetched on the way is kept (got).
+ */
+export async function locateSong(env, url, { pick = 0, find = '', browser = true, fetchImpl = fetch } = {}) {
+  if (!/^https?:\/\//i.test(String(url || ''))) throw new Error('צריך כתובת מלאה (https://...)');
+  const d = driveLink(url);
+  if (d?.kind === 'file') return { from: driveFileUrl(d.id), drive: d.id };
+  if (d?.kind === 'folder') {
+    const files = (await driveFolder(d.id, fetchImpl)).filter((f) => AUDIO_EXT.test(f.name) || !/\.\w{2,4}$/.test(f.name));
+    return choose(files.map((f) => ({ url: driveFileUrl(f.id), name: `${f.folder}${f.name}` })), pick, url, 'בתיקייה');
+  }
+  if (AUDIO_EXT.test(url)) return { from: String(url) };
+  let page, via = 'fetch';
+  try {
+    const r = await fetchCapped(String(url), fetchImpl);
+    if (isAudio(r)) return { from: r.url, got: r };
+    if (!/html|text/.test(r.type)) throw new Error(`בכתובת הזו אין קובץ שמע (${r.type || 'סוג לא ידוע'})`);
+    page = { html: new TextDecoder().decode(r.bytes), url: r.url, heard: [] };
+    if (/cf-challenge|challenge-platform|Just a moment|captcha/i.test(page.html)) throw Object.assign(new Error('challenge'), { status: 403 });
+  } catch (e) {
+    if (!blocked(e)) throw e;
+    page = null;
+  }
+  let links = page ? audioLinks(page.html, page.url) : [];
+  if (!links.length && env.BROWSER && !browser) return { needs_browser: true, page: url }; // the caller runs it in the background
+  if (!links.length && env.BROWSER) {
+    // blocked, or the player is built by scripts: the real browser
+    try { page = await browsePage(env, String(url)); via = 'browser'; links = [...new Set([...page.heard, ...audioLinks(page.html, page.url)])]; }
+    catch (e) { if (!page) throw new Error(`האתר חוסם גישה, וגם הדפדפן לא הצליח: ${String(e?.message || e).slice(0, 120)}`); }
+  }
+  if (!page) throw new Error('האתר חוסם גישה אוטומטית');
+  if (!links.length) {
+    const words = String(find || '').split(/\s+/).filter((w) => w.length > 1);
+    const all_ = pageLinks(page.html, page.url);
+    const hits = words.length ? all_.filter((l) => words.some((w) => l.text.includes(w))) : [];
+    return { links: (hits.length ? hits : all_).slice(0, 25), page: page.url, via, note: 'בדף הזה אין קובץ שמע. אלה הקישורים שבו: בחר דף של שיר או אלבום שמתאים לבקשה, והפעל download עם הכתובת שלו' };
+  }
+  const r = choose(links.map((l) => ({ url: l, name: decodeURIComponent(l.split('/').pop().split('?')[0]).slice(0, 80) })), pick, page.url, 'בדף');
+  return { ...r, via };
+}
+
+function choose(files, pick, page, where) {
+  if (!files.length) throw new Error(`${where} אין קבצי שמע`);
+  if (files.length > 1 && !pick) return { choose: true, page, files: files.slice(0, 40).map((f, i) => ({ pick: i + 1, file: f.name })), note: `${where} יש כמה קבצים. אמור את השמות (או את המתאימים לבקשה) ושאל איזה להוריד, ואז הפעל שוב עם אותה כתובת ועם pick` };
+  const f = files[Math.max(0, Math.min(files.length - 1, (Number(pick) || 1) - 1))];
+  return { from: f.url, name: String(f.name).split('/').pop().replace(/\.\w{2,4}$/, '') };
+}
+
+/** The song's bytes: a plain request, Drive's download address, or the browser when the site refuses. */
+export async function fetchSong(env, from, fetchImpl = fetch) {
+  const d = driveLink(from);
+  if (d?.kind === 'file') {
+    const r = await fetchCapped(driveDownload(d.id), fetchImpl);
+    if (/html/.test(r.type)) throw new Error('דרייב לא נתן להוריד את הקובץ (אולי הוא פרטי, או שעברה מכסת ההורדות שלו היום)');
+    return { ...r, url: r.fname ? `${from}#${r.fname}` : from };
+  }
+  try { return await fetchCapped(from, fetchImpl); }
+  catch (e) { if (blocked(e) && env.BROWSER) return browserFile(env, from); throw e; }
+}
+
+// ------------------------------------------------------------------ sources, index, log
+export async function addSource(env, { url, name = '', note = '', tips = '', by = '' }, fetchImpl = fetch) {
+  const u = String(url || '').trim();
+  if (!/^https?:\/\//i.test(u)) throw new Error('צריך כתובת מלאה (https://...)');
+  const d = driveLink(u);
+  const kind = d ? `drive_${d.kind}` : 'site';
+  const old = await first(env, `SELECT id FROM ai_song_sources WHERE url = ?`, u);
+  if (old) throw new Error(`המקור כבר קיים (${old.id})`);
+  const id = (await run(env, `INSERT INTO ai_song_sources (url, kind, name, note, tips, added_by, at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    u, kind, String(name || '').slice(0, 120) || (d ? 'דרייב' : siteOf(u)), String(note || '').slice(0, 500), String(tips || '').slice(0, 500), String(by || ''), nowSec())).meta.last_row_id;
+  const indexed = d ? await indexSource(env, id, fetchImpl).catch((e) => ({ error: String(e?.message || e) })) : null;
+  return { id, kind, ...(indexed ? { indexed } : {}) };
+}
+
+/** Reads a Drive source again: its files go to the index. */
+export async function indexSource(env, id, fetchImpl = fetch) {
+  const s = await first(env, `SELECT * FROM ai_song_sources WHERE id = ?`, Number(id));
+  if (!s) throw new Error('המקור לא נמצא');
+  const d = driveLink(s.url);
+  if (!d) return { files: 0 };
+  let files;
+  try {
+    files = d.kind === 'folder' ? (await driveFolder(d.id, fetchImpl)).filter((f) => AUDIO_EXT.test(f.name) || !/\.\w{2,4}$/.test(f.name)) : [{ id: d.id, name: s.name || 'קובץ מדרייב', folder: '' }];
+  } catch (e) {
+    await run(env, `UPDATE ai_song_sources SET last_error = ?, last_at = ? WHERE id = ?`, String(e?.message || e).slice(0, 300), nowSec(), s.id);
+    throw e;
+  }
+  await run(env, `DELETE FROM ai_song_files WHERE source_id = ?`, s.id);
+  for (let i = 0; i < files.length; i += 40) {
+    const part = files.slice(i, i + 40);
+    await run(env, `INSERT INTO ai_song_files (source_id, name, folder, url, at) VALUES ${part.map(() => '(?, ?, ?, ?, ?)').join(', ')}`,
+      ...part.flatMap((f) => [s.id, f.name.slice(0, 200), f.folder.slice(0, 200), driveFileUrl(f.id), nowSec()]));
+  }
+  await run(env, `UPDATE ai_song_sources SET indexed_at = ?, files = ?, last_error = NULL WHERE id = ?`, nowSec(), files.length, s.id);
+  return { files: files.length };
+}
+
+const norm = (s) => String(s || '').toLowerCase().replace(/["'׳״`´\-_.,()]/g, ' ').replace(/\s+/g, ' ').trim();
+/** Songs in the sources whose name has the words asked (most words first). */
+export async function findInSources(env, query, limit = 12) {
+  const words = norm(query).split(' ').filter((w) => w.length > 1).slice(0, 6);
+  if (!words.length) return [];
+  const rows = await all(env, `SELECT f.name, f.folder, f.url, s.name AS source FROM ai_song_files f JOIN ai_song_sources s ON s.id = f.source_id WHERE ${words.map(() => `(f.name || ' ' || f.folder) LIKE ?`).join(' OR ')} LIMIT 300`, ...words.map((w) => `%${w}%`));
+  const score = (r) => words.filter((w) => norm(`${r.name} ${r.folder}`).includes(w)).length;
+  return rows.map((r) => ({ ...r, score: score(r) })).sort((a, b) => b.score - a.score).slice(0, limit).map(({ score, ...r }) => r);
+}
+
+/** Writes down a search or a download, and counts it to the source of that site. */
+export async function logSong(env, { phone = '', action, query = '', url = '', ok, detail = '', ms = 0 }) {
+  const site = siteOf(url);
+  await run(env, `INSERT INTO ai_song_log (phone, action, query, url, site, ok, detail, ms, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    String(phone), action, String(query).slice(0, 300), String(url).slice(0, 600), site, ok ? 1 : 0, String(detail).slice(0, 400), ms, nowSec()).catch(() => {});
+  if (site && action === 'download') {
+    const d = driveLink(url);
+    // a Drive file counts to its own source, or to the folder it was indexed from
+    const where = d ? `(url LIKE ? OR id IN (SELECT source_id FROM ai_song_files WHERE url = ?))` : `kind = 'site' AND url LIKE ?`;
+    await run(env, `UPDATE ai_song_sources SET ${ok ? 'ok = ok + 1' : 'fail = fail + 1, last_error = ?'}, last_at = ? WHERE ${where}`,
+      ...(ok ? [] : [String(detail).slice(0, 300)]), nowSec(), ...(d ? [`%${d.id}%`, driveFileUrl(d.id)] : [`%${site}%`])).catch(() => {});
+  }
+}
+
+/** What was learned per site (from the log): for the AI and the tab. */
+export async function siteExperience(env, days = 60) {
+  return all(env, `SELECT site, SUM(ok) AS ok, COUNT(*) - SUM(ok) AS fail, MAX(at) AS at,
+      (SELECT detail FROM ai_song_log l2 WHERE l2.site = l.site AND l2.ok = 0 AND l2.action = 'download' ORDER BY id DESC LIMIT 1) AS last_error
+    FROM ai_song_log l WHERE action = 'download' AND site != '' AND at > ? GROUP BY site ORDER BY SUM(ok) DESC, COUNT(*) DESC LIMIT 30`, nowSec() - days * 86400);
+}
+
+/** The sources and the experience, short, for a search. */
+export async function songHints(env) {
+  const [sources, exp] = await Promise.all([all(env, `SELECT name, url, kind, note, tips, files FROM ai_song_sources ORDER BY ok DESC, id LIMIT 30`), siteExperience(env)]);
+  return {
+    sources: sources.map((s) => ({ name: s.name, url: s.url, ...(s.kind === 'drive_folder' ? { songs_indexed: s.files } : {}), ...(s.note ? { note: s.note } : {}), ...(s.tips ? { tips: s.tips } : {}) })),
+    experience: exp.map((e) => `${e.site}: ${e.ok} הצליחו, ${e.fail} נכשלו${e.fail && e.last_error ? ` (אחרון: ${String(e.last_error).slice(0, 80)})` : ''}`),
+  };
+}

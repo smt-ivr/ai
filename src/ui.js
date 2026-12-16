@@ -500,6 +500,7 @@ const TABS = [
   ['systems', 'מערכות וטיוטות', 'phone', 'לקוחות'],
   ['rules', 'הגבלות והנחיות', 'shield', 'הגדרות'],
   ['setup', 'חיבור והגדרות', 'sliders', 'הגדרות'],
+  ['songs', 'שירים', 'down', 'כלים'],
   ['test', 'בדיקה מהדפדפן', 'spark', 'כלים'],
 ];
 
@@ -564,7 +565,7 @@ function showTab(tab, fromAddress) {
   window.scrollTo(0, 0);
   $('#main').innerHTML = '<div class="card"><div class="card-b"><div class="skel"></div><div class="skel" style="width:70%"></div></div></div>';
   if (!fromAddress) syncHash();
-  ({ home: viewHome, messages: viewMessages, reports: viewReports, tzintuk: viewTzintuk, phones: viewPhones, groups: viewGroups, rules: viewRules, test: viewTest, systems: viewSystems, setup: viewSetup })[tab]().then(restoreScroll, fail);
+  ({ home: viewHome, messages: viewMessages, reports: viewReports, tzintuk: viewTzintuk, phones: viewPhones, groups: viewGroups, rules: viewRules, test: viewTest, songs: viewSongs, systems: viewSystems, setup: viewSetup })[tab]().then(restoreScroll, fail);
 }
 
 const phoneLabel = (phone, name) => '<span class="phone">' + esc(phone) + '</span>' + (name ? ' <span class="muted small">' + esc(name) + '</span>' : '');
@@ -951,6 +952,97 @@ async function drawSubs() {
     $$('[data-test]', box).forEach((b) => { b.onclick = () => testTzintuk(b, b.dataset.test); });
   };
   draw();
+}
+
+
+// ------------------------------------------------------------------ songs: sources, what was learned, every try
+const SRC_KIND = { drive_folder: ['תיקיית דרייב', 'ok'], drive_file: ['קובץ דרייב', 'ok'], site: ['אתר', ''] };
+async function viewSongs() {
+  const r = await api('songs');
+  const main = $('#main');
+  const okN = r.log.filter((x) => x.action === 'download' && x.ok).length, badN = r.log.filter((x) => x.action === 'download' && !x.ok).length;
+  const files = r.sources.reduce((a, x) => a + (x.files || 0), 0);
+  main.innerHTML = '<div class="note-box info">' + ic('info') + '<div>מכאן ה-AI מוריד שירים למי שיש לו הרשאה (בכרטיס הלקוח: "מותר לחפש ולהוריד שירים מהרשת"). הוא מחפש קודם במקורות שכאן (תיקיות וקבצים בדרייב, אתרים), ואחר כך ברשת, ולומד מכל ניסיון איזה אתר עובד. תיקיית דרייב צריכה להיות משותפת ל"כל מי שיש לו את הקישור".</div></div>' +
+    '<div class="stats">' +
+    '<div class="stat"><div class="ico t-accent">' + ic('folder') + '</div><div><b>' + num(r.sources.length) + '</b><span>מקורות</span></div></div>' +
+    '<div class="stat"><div class="ico t-gold">' + ic('down') + '</div><div><b>' + num(files) + '</b><span>שירים במקורות</span></div></div>' +
+    '<div class="stat"><div class="ico t-ok">' + ic('check') + '</div><div><b>' + num(okN) + '</b><span>הורדות שהצליחו</span></div></div>' +
+    '<div class="stat"><div class="ico t-danger">' + ic('alert') + '</div><div><b>' + num(badN) + '</b><span>נכשלו</span></div></div></div>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('plus') + ' הוספת מקור</h3></div><div class="card-b">' +
+      '<div class="grid2"><label class="f">קישור (תיקייה או קובץ בדרייב, או אתר)<input id="sgUrl" dir="ltr" placeholder="https://drive.google.com/drive/folders/..."></label>' +
+      '<label class="f">שם (לא חובה)<input id="sgName" placeholder="למשל: ניגוני חתונה"></label></div>' +
+      '<label class="f">מה יש שם, ומתי להשתמש בו (ה-AI רואה את זה)<input id="sgNote" placeholder="למשל: מוזיקה חסידית בלי זכויות, טובה לרקע"></label>' +
+      '<div class="row" style="gap:8px;margin-top:10px"><button class="btn primary" id="sgAdd">' + ic('plus') + ' הוספה</button><button class="btn ghost" id="sgTry">' + ic('search') + ' בדיקה בלי לשמור</button></div>' +
+      '<div id="sgOut"></div></div></div>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('folder') + ' המקורות</h3></div>' +
+      (r.sources.length ? '<div class="table-wrap"><table><thead><tr><th>מקור</th><th>סוג</th><th>שירים</th><th>הצליחו / נכשלו</th><th class="hide-sm">תקלה אחרונה</th><th></th></tr></thead><tbody>' +
+        r.sources.map((x) => {
+          const k = SRC_KIND[x.kind] || [x.kind, ''];
+          return '<tr><td><b>' + esc(x.name || '') + '</b><div class="small muted" dir="ltr" style="text-align:right;word-break:break-all">' + esc(x.url) + '</div>' + (x.note ? '<div class="small">' + esc(x.note) + '</div>' : '') + '</td>' +
+            '<td><span class="chip ' + k[1] + '">' + k[0] + '</span></td><td>' + (x.kind === 'site' ? '–' : num(x.files || 0) + (x.indexed_at ? '<div class="small muted">' + ago(x.indexed_at) + '</div>' : '')) + '</td>' +
+            '<td>' + num(x.ok) + ' / ' + (x.fail ? '<span class="chip danger">' + num(x.fail) + '</span>' : '0') + '</td>' +
+            '<td class="hide-sm small">' + esc(x.last_error || '') + '</td>' +
+            '<td style="white-space:nowrap">' + (x.kind !== 'site' ? '<button class="btn ghost sm" data-sfiles="' + x.id + '" title="השירים במקור">' + ic('down') + '</button><button class="btn ghost sm" data-sre="' + x.id + '" title="קריאה מחדש של התיקייה">' + ic('reset') + '</button>' : '') +
+            '<button class="btn ghost sm" data-sedit="' + x.id + '" title="עריכה">' + ic('sliders') + '</button><button class="btn ghost icon sm" data-sdel="' + x.id + '" title="מחיקה">' + ic('trash') + '</button></td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="empty">' + ic('folder') + 'עוד אין מקורות. הוסיפו קישור לתיקייה בדרייב או לאתר</div>') + '</div>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('search') + ' חיפוש במקורות</h3></div><div class="card-b"><div class="row" style="gap:8px"><input id="sgQ" placeholder="שם שיר או זמר" style="flex:1"><button class="btn" id="sgFind">' + ic('search') + ' חיפוש</button></div><div id="sgFound"></div></div></div>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('shield') + ' מה למדנו על אתרים</h3></div>' +
+      (r.experience.length ? '<div class="table-wrap"><table><thead><tr><th>אתר</th><th>הצליחו</th><th>נכשלו</th><th class="hide-sm">תקלה אחרונה</th><th>מתי</th></tr></thead><tbody>' +
+        r.experience.map((e) => '<tr><td dir="ltr" style="text-align:right">' + esc(e.site) + '</td><td>' + num(e.ok) + '</td><td>' + (e.fail ? '<span class="chip danger">' + num(e.fail) + '</span>' : '0') + '</td><td class="hide-sm small">' + esc(e.fail ? e.last_error || '' : '') + '</td><td class="small">' + ago(e.at) + '</td></tr>').join('') +
+        '</tbody></table></div>' : '<div class="empty">' + ic('shield') + 'עוד אין ניסיון</div>') + '</div>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('week') + ' יומן חיפושים והורדות</h3></div>' +
+      (r.log.length ? r.log.map((x) => '<div class="msg"><div class="msg-h"><span class="chip ' + (x.ok ? 'ok' : 'danger') + '">' + (x.action === 'search' ? 'חיפוש' : 'הורדה') + (x.ok ? '' : ' נכשל') + '</span>' +
+        (x.phone ? '<button class="link" data-phone="' + esc(x.phone) + '">' + phoneLabel(x.phone, x.who) + '</button>' : '') + '<span>' + fmtDate(x.at) + '</span>' + (x.site ? '<span class="chip">' + esc(x.site) + '</span>' : '') + (x.ms ? '<span class="chip">' + (x.ms / 1000).toFixed(1) + ' שנ׳</span>' : '') + '</div>' +
+        (x.query ? '<div class="msg-q">' + esc(x.query) + '</div>' : '') + (x.url ? '<div class="small muted" dir="ltr" style="text-align:right;word-break:break-all">' + esc(x.url) + '</div>' : '') +
+        (x.detail ? '<div class="msg-a' + (x.ok ? '' : ' err') + '">' + esc(x.detail) + '</div>' : '') + '</div>').join('') : '<div class="empty">' + ic('week') + 'אין רשומות</div>') + '</div>';
+  const out = $('#sgOut');
+  const showTry = (t) => {
+    if (t.error) return '<div class="note-box danger">' + ic('alert') + '<div>' + esc(t.error) + '</div></div>';
+    if (t.from) return '<div class="note-box ok">' + ic('check') + '<div>נמצא קובץ להורדה' + (t.via === 'browser' ? ' (דרך דפדפן)' : '') + ': <span dir="ltr">' + esc(t.from) + '</span></div></div>';
+    if (t.choose) return '<div class="note-box ok">' + ic('check') + '<div>נמצאו ' + t.files.length + ' קבצים' + (t.via === 'browser' ? ' (דרך דפדפן)' : '') + ': ' + t.files.slice(0, 20).map((f) => esc(f.file)).join(' · ') + '</div></div>';
+    if (t.links) return '<div class="note-box gold">' + ic('info') + '<div>אין קובץ בדף עצמו. ה-AI ייכנס לאחד הקישורים שבו, למשל: ' + t.links.slice(0, 8).map((l) => esc(l.text)).join(' · ') + '</div></div>';
+    return '';
+  };
+  $('#sgTry').onclick = async () => {
+    const url = $('#sgUrl').value.trim(); if (!url) return;
+    out.innerHTML = '<div class="skel"></div>';
+    try { out.innerHTML = showTry(await api('songs/try', { method: 'POST', body: { url } })); } catch (e) { out.innerHTML = showTry({ error: e.message }); }
+  };
+  $('#sgAdd').onclick = async () => {
+    const url = $('#sgUrl').value.trim(); if (!url) return;
+    $('#sgAdd').disabled = true;
+    try {
+      const a = await api('songs/sources', { method: 'POST', body: { url, name: $('#sgName').value.trim(), note: $('#sgNote').value.trim() } });
+      toast(a.indexed && a.indexed.files != null ? 'נוסף, עם ' + a.indexed.files + ' שירים' : a.indexed && a.indexed.error ? 'נוסף, אבל קריאת התיקייה נכשלה: ' + a.indexed.error : 'נוסף');
+      viewSongs().catch(fail);
+    } catch (e) { fail(e); $('#sgAdd').disabled = false; }
+  };
+  $('#sgFind').onclick = async () => {
+    const q = $('#sgQ').value.trim(); if (!q) return;
+    const box = $('#sgFound'); box.innerHTML = '<div class="skel"></div>';
+    try {
+      const f = await api('songs/files?q=' + encodeURIComponent(q));
+      box.innerHTML = f.length ? '<div class="table-wrap"><table><tbody>' + f.map((x) => '<tr><td>' + esc(x.name) + (x.folder ? '<div class="small muted">' + esc(x.folder) + '</div>' : '') + '</td><td class="small">' + esc(x.source || '') + '</td><td><a class="btn ghost sm" target="_blank" rel="noopener" href="' + esc(x.url) + '">' + ic('send') + '</a></td></tr>').join('') + '</tbody></table></div>' : '<div class="empty">לא נמצא במקורות</div>';
+    } catch (e) { box.innerHTML = showTry({ error: e.message }); }
+  };
+  $('#sgQ').onkeydown = (e) => { if (e.key === 'Enter') $('#sgFind').click(); };
+  $$('[data-phone]', main).forEach((b) => { b.onclick = () => openPhone(b.dataset.phone); });
+  $$('[data-sdel]', main).forEach((b) => { b.onclick = async () => { if (!confirm('למחוק את המקור? (השירים שכבר הורדו נשארים)')) return; try { await api('songs/sources/' + b.dataset.sdel, { method: 'DELETE' }); toast('נמחק'); viewSongs().catch(fail); } catch (e) { fail(e); } }; });
+  $$('[data-sre]', main).forEach((b) => { b.onclick = async () => { b.disabled = true; try { const x = await api('songs/sources/' + b.dataset.sre + '/index', { method: 'POST' }); toast('נקראו ' + x.files + ' שירים'); viewSongs().catch(fail); } catch (e) { fail(e); b.disabled = false; } }; });
+  $$('[data-sfiles]', main).forEach((b) => { b.onclick = async () => {
+    try {
+      const f = await api('songs/files?source=' + b.dataset.sfiles);
+      const box = $('#sgFound'); box.innerHTML = f.length ? '<div class="table-wrap"><table><tbody>' + f.map((x) => '<tr><td>' + esc(x.name) + (x.folder ? '<div class="small muted">' + esc(x.folder) + '</div>' : '') + '</td><td><a class="btn ghost sm" target="_blank" rel="noopener" href="' + esc(x.url) + '">' + ic('send') + '</a></td></tr>').join('') + '</tbody></table></div>' : '<div class="empty">אין שירים במקור הזה</div>';
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } catch (e) { fail(e); }
+  }; });
+  $$('[data-sedit]', main).forEach((b) => { b.onclick = async () => {
+    const x = r.sources.find((y) => String(y.id) === b.dataset.sedit); if (!x) return;
+    const name = prompt('שם', x.name || ''); if (name == null) return;
+    const note = prompt('מה יש שם, ומתי להשתמש בו', x.note || ''); if (note == null) return;
+    const tips = prompt('טיפים להורדה (למשל: צריך להיכנס לדף האלבום)', x.tips || ''); if (tips == null) return;
+    try { await api('songs/sources/' + x.id, { method: 'PUT', body: { name, note, tips } }); toast('נשמר'); viewSongs().catch(fail); } catch (e) { fail(e); }
+  }; });
 }
 
 // ------------------------------------------------------------------ phones

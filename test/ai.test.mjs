@@ -2161,7 +2161,8 @@ test('songs from the web: only with the permission; a page with one file is save
   const { env } = await setup();
   const y = fakeYemot();
   await putSetting(env, 'yemot_token', 'own:pw');
-  const { audioLinks, saveWebAudio } = await import('../src/files.js');
+  const { saveWebAudio } = await import('../src/files.js');
+  const { audioLinks } = await import('../src/songs.js');
   assert.deepEqual(audioLinks('<audio src="/a/song.mp3"></audio><a href="https://x.com/b.ogg">b</a><a href="/page">p</a>', 'https://site.com/x'), ['https://site.com/a/song.mp3', 'https://x.com/b.ogg']);
   const wav = globalThis.__wav.encodeWav(new Int16Array(8000).fill(1000), 8000);
   const web = async (url, opts) => {
@@ -2249,4 +2250,52 @@ test('the phone page shows the special permissions as saved', async () => {
   const p = (await admin(env, 'GET', 'phones/0507775555', null, token)).data;
   assert.equal(p.can_download, true);
   assert.equal(p.can_forms, true);
+});
+
+test('songs: a Drive folder is indexed and found by name; Drive files download; the log teaches which site works; the tab', async () => {
+  globalThis.__wav = await import('../src/wav.js');
+  const { env } = await setup();
+  const token = await loginToken(env);
+  const y = fakeYemot();
+  await putSetting(env, 'yemot_token', 'own:pw');
+  const S = await import('../src/songs.js');
+  assert.deepEqual(S.driveLink('https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOp?usp=sharing'), { kind: 'folder', id: '1AbCdEfGhIjKlMnOp' });
+  assert.deepEqual(S.driveLink('https://drive.google.com/file/d/1ZyXwVuTsRqPoNm/view?usp=drive_link'), { kind: 'file', id: '1ZyXwVuTsRqPoNm' });
+  assert.equal(S.driveLink('https://example.com/a.mp3'), null);
+  const wav = globalThis.__wav.encodeWav(new Int16Array(8000).fill(1000), 8000);
+  const entry = (id, name, folder) => `<div class="flip-entry" id="entry-${id}"><a href="https://drive.google.com/${folder ? 'drive/folders' : 'file/d'}/${id}/view"><div class="flip-entry-title">${name}</div></a></div>`;
+  const web = async (url, opts) => {
+    const u = String(url);
+    if (u.includes('embeddedfolderview?id=1RootFolder000')) return new Response(entry('1SongAaaaaaaa', 'ילד הפלא - בוני עולם.mp3') + entry('1SubFolder0000', 'חתונות', true));
+    if (u.includes('embeddedfolderview?id=1SubFolder0000')) return new Response(entry('1SongBbbbbbbb', 'מחרוזת חופה.mp3') + entry('1Doc000000000', 'הוראות.pdf'));
+    if (u.startsWith('https://drive.usercontent.google.com/download')) return new Response(wav, { headers: { 'content-type': 'audio/mpeg', 'content-disposition': 'attachment; filename="song.mp3"' } });
+    if (u.startsWith('https://blocked.example/')) return new Response('no', { status: 403 });
+    return y.fetchImpl(url, opts);
+  };
+  // the tab adds a Drive folder: indexed with its sub-folder, documents left out
+  const add = await admin(env, 'POST', 'songs/sources', { url: 'https://drive.google.com/drive/folders/1RootFolder000', name: 'שירים של יענקי' }, token, web);
+  assert.equal(add.data.indexed.files, 2);
+  const found = await S.findInSources(env, 'ילד הפלא');
+  assert.equal(found[0].name, 'ילד הפלא - בוני עולם.mp3');
+  assert.equal((await S.findInSources(env, 'חופה'))[0].folder, 'חתונות/');
+  // a Drive file downloads through Drive's download address
+  const { saveWebAudio } = await import('../src/files.js');
+  const got = await saveWebAudio(env, { phone: '0501230000', url: found[0].url, name: 'ילד הפלא', fetchImpl: web });
+  assert.equal(got.saved, true);
+  assert.equal(got.site, 'drive.google.com');
+  // a blocked site (no browser here) is told, and written down
+  await assert.rejects(saveWebAudio(env, { phone: '0501230000', url: 'https://blocked.example/song', fetchImpl: web }), /חוסם/);
+  const fns = callFunctions(env, { cfg: { webSearch: false }, phone: '0501230000', canDownload: true, fetchImpl: web });
+  await assert.rejects(fns.run('find_song', { action: 'download', url: 'https://blocked.example/x' }), /חוסם/);
+  const exp = await S.siteExperience(env);
+  assert.ok(exp.some((e) => e.site === 'drive.google.com' && e.ok === 1));
+  assert.ok(exp.some((e) => e.site === 'blocked.example' && e.fail >= 1));
+  // the search: our sources first, with what was learned (no web here)
+  const sr = await fns.run('find_song', { action: 'search', query: 'מחרוזת חופה', web: false });
+  assert.equal(sr.in_our_sources[0].name, 'מחרוזת חופה.mp3');
+  assert.ok(sr.experience.some((x) => /blocked\.example: 0 הצליחו/.test(x)));
+  // the tab shows sources, experience and the log; a source counts its downloads
+  const tab = (await admin(env, 'GET', 'songs', null, token)).data;
+  assert.equal(tab.sources[0].ok, 1);
+  assert.ok(tab.log.length >= 3);
 });

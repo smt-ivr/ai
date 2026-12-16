@@ -50,8 +50,16 @@ async function doWork(env, row, p, fetchImpl) {
   }
   if (row.kind === 'song') {
     const { downloadWebAudio } = await import('./files.js');
-    const r = await downloadWebAudio(env, { phone: row.phone, from: p.from, name: p.name, fetchImpl });
-    return `השיר "${r.name}" הורד ונשמר בחומרים (${r.material})`;
+    let from = p.from, name = p.name;
+    if (p.locate) {
+      const { locateSong, logSong } = await import('./songs.js');
+      const at = await locateSong(env, p.url, { pick: p.pick, find: p.name, fetchImpl }).catch(async (e) => { await logSong(env, { phone: row.phone, action: 'download', query: p.name, url: p.url, ok: false, detail: String(e?.message || e) }); throw e; });
+      if (at.choose) return `בדף ${p.url} יש כמה קבצים: ${at.files.slice(0, 15).map((f) => `${f.pick}. ${f.file}`).join(', ')}. שאל איזה להוריד (find_song download עם אותה כתובת ו-pick)`;
+      if (at.links) return `בדף ${p.url} אין קובץ שמע. הקישורים בו: ${at.links.slice(0, 12).map((l) => `${l.text} (${l.url})`).join(' | ')}`;
+      from = at.from; name = name || at.name;
+    }
+    const r = await downloadWebAudio(env, { phone: row.phone, from, name, fetchImpl });
+    return `השיר "${r.name}" הורד מהאתר ${r.site} ונשמר בחומרים (${r.material})`;
   }
   throw new Error(`סוג עבודה לא מוכר: ${row.kind}`);
 }

@@ -56,7 +56,7 @@ export async function session(token, fetchImpl = fetch) {
 }
 
 /** Uploads a WAV file (Yemot converts it). Returns the path for playing: "/aiq/name" (no extension). */
-export async function upload(token, path, bytes, fetchImpl = fetch, mime = 'audio/wav', filename = '') {
+export async function upload(token, path, bytes, fetchImpl = fetch, mime = 'audio/wav', filename = '', timeoutMs = 20000) {
   if (!token) throw new YemotError('לא הוגדר טוקן של ימות המשיח');
   const body = new FormData();
   body.append('token', token);
@@ -64,7 +64,7 @@ export async function upload(token, path, bytes, fetchImpl = fetch, mime = 'audi
   body.append('convertAudio', '1');
   body.append('file', new Blob([bytes], { type: mime }), filename && /\.\w{2,5}$/.test(filename) ? `audio${filename.slice(filename.lastIndexOf('.')).toLowerCase()}` : /mpeg|mp3/i.test(mime) ? 'audio.mp3' : 'audio.wav');
   let res;
-  try { res = await fetchImpl(`${API}UploadFile`, { method: 'POST', body, signal: AbortSignal.timeout(20000) }); }
+  try { res = await fetchImpl(`${API}UploadFile`, { method: 'POST', body, signal: AbortSignal.timeout(timeoutMs) }); }
   catch (e) { throw new YemotError(`אין חיבור לימות המשיח: ${e?.message || e}`); }
   const d = await res.json().catch(() => ({}));
   if (d.responseStatus !== 'OK') throw new YemotError(`ההעלאה לימות המשיח נכשלה${d.message ? `: ${d.message}` : ''}`);
