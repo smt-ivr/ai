@@ -146,6 +146,33 @@ async function activity(env, url) {
   return { items: rows.slice(0, limit).map((r) => ({ ...r, system: names.get(r.system_id) || '', name: r.who === 'admin' ? 'מנהל' : nameOf(r.who) })), more: rows.length > limit, offset };
 }
 
+let liveCache = { at: 0, data: null };
+/** The calls in the AI extension now: who, how long, and what they asked last. Cached for a second (many tabs, one request). */
+async function liveCalls(env, fetchImpl = fetch) {
+  if (liveCache.data && Date.now() - liveCache.at < 900) return liveCache.data;
+  const own = await yemotToken(env);
+  if (!own) throw new HttpError(400, 'אין לשלוחת ה-AI טוקן של ימות המשיח');
+  const ext = String((await aiExtension(env)) || '').replace(/^\/+|\/+$/g, '');
+  const res = await fetchImpl(`https://www.call2all.co.il/ym/api/GetCallsStatus?${new URLSearchParams({ token: own })}`, { signal: AbortSignal.timeout(8000) });
+  const d = await res.json().catch(() => ({}));
+  if (d.responseStatus !== 'OK') throw new HttpError(502, `ימות המשיח: ${d.message || 'לא הצלחתי לקרוא את השיחות הפעילות'}`);
+  const inAi = (p) => { const x = String(p ?? '').replace(/^\/+|\/+$/g, ''); return ext ? x === ext || x.startsWith(`${ext}/`) : true; };
+  const calls = (d.calls || []).filter((c) => inAi(c.callData?.path));
+  const phoneOf = (x) => { const p = String(x || '').replace(/\D/g, '').replace(/^972/, '0'); return /^0\d{8,9}$/.test(p) ? p : ''; };
+  const out = [];
+  for (const c of calls) {
+    const phone = phoneOf(c.callData?.callerIdNum);
+    const start = Math.round((c.callData?.startTime || Date.now()) / 1000);
+    const who = phone ? await first(env, `SELECT name FROM ai_phones WHERE phone = ?`, phone) : null;
+    // this call's questions: asked by this phone since the call started
+    const qs = phone ? await all(env, `SELECT question, answer, status, at FROM ai_messages WHERE phone = ? AND at >= ? ORDER BY id DESC LIMIT 30`, phone, start - 5) : [];
+    out.push({ id: c.callId, phone, name: who?.name || '', seconds: c.callTime ?? Math.max(0, nowSec() - start), path: `/${String(c.callData?.path || '').replace(/^\/+/, '')}`, status: c.callData?.status || '',
+      questions: qs.length, last_q: qs[0]?.question || '', last_a: qs[0]?.answer || '', last_status: qs[0]?.status || '', last_at: qs[0]?.at || null });
+  }
+  liveCache = { at: Date.now(), data: { at: Date.now(), ext: `/${ext}`, count: out.length, other: (d.calls || []).length - out.length, calls: out } };
+  return liveCache.data;
+}
+
 const mask = (k) => (k ? `${k.slice(0, 4)}…${k.slice(-4)}` : '');
 
 /** A phone with its effective rules and its use in the current window. */
@@ -530,6 +557,8 @@ const ROUTES = [
     try { return new Response(await download(sys.token, `/${path.replace(/^\/+/, '')}.wav`, ctx.fetchImpl), { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'private, max-age=300' } }); }
     catch (e) { if (e instanceof YemotError) throw new HttpError(404, `הקובץ כבר לא נמצא במערכת (${e.message})`); throw e; }
   }],
+  // who is on the AI line right now (Yemot's live calls of the AI line's own system, only inside the AI extension)
+  ['GET', /^live$/, async (env, req, url, m, ctx) => json(await liveCalls(env, ctx.fetchImpl))],
   ['POST', /^phones\/([^/]+)\/reset$/, async (env, req, url, m) => {
     const phone = phoneParam(m[1]);
     const t = nowSec();

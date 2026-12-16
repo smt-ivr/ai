@@ -656,6 +656,7 @@ async function viewHome() {
     '<div class="stat"><div class="ico t-gold">' + ic('today') + '</div><div><b>' + (s.avg_ms ? (s.avg_ms / 1000).toFixed(1) + ' שנ׳' : '–') + '</b><span>זמן תשובה ממוצע היום</span></div></div>' +
     '<div class="stat"><div class="ico t-danger">' + ic('alert') + '</div><div><b>' + num(s.errors_today) + '</b><span>תקלות היום</span></div></div>' +
     '</div>' +
+    '<div class="card" id="liveCard"><div class="card-h"><h3>' + ic('phone') + ' מחוברים עכשיו לקו ה-AI <span class="chip" id="liveN">…</span></h3><span class="muted small" id="liveT"></span></div><div id="liveB"><div class="empty">בודק…</div></div></div>' +
     '<div class="card"><div class="card-h"><h3>' + ic('info') + ' מצב השלוחה</h3></div><div class="card-b row" style="gap:18px">' +
     '<span><span class="dot ' + (s.enabled ? 'ok' : 'bad') + '"></span> ' + (s.enabled ? 'פתוחה' : 'סגורה') + '</span>' +
     '<span><span class="dot ' + (s.has_key ? 'ok' : 'bad') + '"></span> ' + (s.has_key ? 'מחובר ל-Gemini' : 'אין מפתח Gemini') + '</span>' +
@@ -675,6 +676,32 @@ async function viewHome() {
   }
   $$('[data-go]').forEach((b) => { b.onclick = () => showTab(b.dataset.go); });
   wireMsgs($('#main'), viewHome);
+  liveLoop();
+}
+
+// who is on the AI line now: asked every second while the home page is open (and the tab is shown)
+let liveRun = 0;
+function liveLoop() {
+  const run = ++liveRun;
+  const mmss = (s) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  const tick = async () => {
+    const card = $('#liveCard');
+    if (run !== liveRun || !card) return; // another page, or drawn again
+    if (!document.hidden) {
+      try {
+        const r = await api('live');
+        if (run !== liveRun || !$('#liveCard')) return;
+        $('#liveN').textContent = r.count;
+        $('#liveT').textContent = 'מתעדכן כל שנייה · ' + new Date(r.at).toLocaleTimeString('he-IL') + (r.other ? ' · ' + r.other + ' בשלוחות אחרות (לא מוצגים)' : '');
+        $('#liveB').innerHTML = r.calls.length ? r.calls.map((c) => '<div class="msg"><div class="msg-h"><span class="dot ok"></span>' + phoneLabel(c.phone, c.name) +
+          '<span class="chip">' + mmss(c.seconds) + '</span><span class="chip">' + c.questions + ' שאלות</span><span class="muted small" dir="ltr">' + esc(c.path) + '</span></div>' +
+          (c.last_q ? '<div class="msg-q">' + esc(c.last_q) + '</div>' + (c.last_a ? '<div class="msg-a' + (c.last_status === 'error' ? ' err' : '') + '">' + esc(c.last_a.slice(0, 300)) + '</div>' : '<div class="muted small">ממתין לתשובה…</div>') : '<div class="muted small">עוד לא שאל</div>') + '</div>').join('')
+          : '<div class="empty">' + ic('phone') + 'אין כרגע מחוברים לקו ה-AI</div>';
+      } catch (e) { $('#liveT').textContent = 'שגיאה: ' + (e.message || e); }
+    }
+    setTimeout(tick, 1000);
+  };
+  tick();
 }
 
 // ------------------------------------------------------------------ conversations

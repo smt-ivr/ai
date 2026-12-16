@@ -2043,3 +2043,32 @@ test('a transcript stopped by Gemini\'s filter: asked once more, and if still st
   const lines = (await clientFiles(env, '0501230000', { callId: 'c1' })).join('\n');
   assert.match(lines, /אל תבקש להקליט אותה שוב/);
 });
+
+test('admin: who is on the AI line now (only calls inside the AI extension), and a client material uploaded as a file', async () => {
+  const { env } = await setup();
+  const token = await loginToken(env);
+  env.YEMOT_TOKEN = 'own:pw';
+  await env.DB.prepare(`INSERT INTO ai_settings (key, value) VALUES ('ai_ext', '10')`).run().catch(() => env.DB.prepare(`UPDATE ai_settings SET value = '10' WHERE key = 'ai_ext'`).run());
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, created_at, updated_at) VALUES ('0501230000', 'לקוח', 1, 1)`).run();
+  const now = Date.now();
+  await env.DB.prepare(`INSERT INTO ai_messages (call_id, q_name, phone, question, answer, status, ms, tokens, at) VALUES ('c', 'q1', '0501230000', 'מה השעה', 'עשר', 'ok', 1, 1, ?)`).bind(Math.round(now / 1000)).run();
+  const f = async (url) => {
+    if (String(url).includes('GetCallsStatus')) return new Response(JSON.stringify({ responseStatus: 'OK', calls: [
+      { callId: 'a', callData: { status: 'IVRRunning', callerIdNum: '0501230000', startTime: now - 30000, path: '10' }, callTime: 30 },
+      { callId: 'b', callData: { status: 'IVRRunning', callerIdNum: '0509990000', startTime: now, path: '3/1' }, callTime: 5 },
+    ] }));
+    throw new Error('unexpected ' + url);
+  };
+  const r = await admin(env, 'GET', 'live', null, token, f);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.count, 1); assert.equal(r.data.other, 1);
+  assert.deepEqual([r.data.calls[0].phone, r.data.calls[0].name, r.data.calls[0].questions, r.data.calls[0].last_q], ['0501230000', 'לקוח', 1, 'מה השעה']);
+  // a WAV file from the page goes into the client's materials
+  const { encodeWav } = await import('../src/wav.js');
+  const wav = encodeWav(new Float32Array(8000), 8000);
+  const up = async (url) => (String(url).includes('UploadFile') ? new Response('{"responseStatus":"OK","path":"x"}') : new Response('{"responseStatus":"OK"}'));
+  const m = await admin(env, 'POST', 'phones/0501230000/materials', { filename: 'עוד ישמע.wav', mime: 'audio/wav', data: Buffer.from(wav).toString('base64') }, token, up);
+  assert.equal(m.status, 201);
+  const row = await env.DB.prepare(`SELECT * FROM ai_library WHERE id = ?`).bind(m.data.id).first();
+  assert.deepEqual([row.phone, row.kind, row.name, row.origin, row.seconds], ['0501230000', 'audio', 'עוד ישמע', 'admin', 1]);
+});
