@@ -28,6 +28,23 @@ binding = "AI_DB"
 database_name = "zmanim"
 database_id = "978af130-5d6b-407e-9b9e-85a85ac785ce"
 
+# Heavy work from calls runs here, not in the call (src/jobs.js): background music, songs, downloads.
+# One job per message, up to 15 minutes each, retried after a passing fault.
+[[queues.producers]]
+binding = "JOBS"
+queue = "ai-jobs"
+
+[[queues.consumers]]
+queue = "ai-jobs"
+max_batch_size = 1
+max_batch_timeout = 0
+max_retries = 3
+max_concurrency = 10
+
+# Workers Paid: CPU time per request or job (audio editing in the background can take a while).
+[limits]
+cpu_ms = 120000
+
 [vars]
 # The path prefix on the shared domain. The workers.dev address works at the root too.
 BASE_PATH = "/ai"

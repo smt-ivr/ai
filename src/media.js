@@ -2,9 +2,8 @@
 // for them (ai_media). The AI can list them and play one in the call; music is made in the background
 // (it takes longer than a phone reply) and is ready a minute or so later.
 import { all, first, nowSec, rulesOf, run, todayStart, whoCounts } from './data.js';
-import { makeMusic } from './gemini.js';
-import { REC_FOLDER, upload, yemotToken } from './yemot.js';
-import { ringIfAsked } from './tzintuk.js';
+import { REC_FOLDER, yemotToken } from './yemot.js';
+import { startBackground } from './jobs.js';
 
 /** Without the extension, for playing (f-…). */
 const playPath = (p) => String(p).replace(/\.wav$/i, '');
@@ -46,7 +45,7 @@ export async function filePath(env, { type, id, phone, admin }) {
 }
 
 /** Starts making music for a phone; returns at once (the work continues in the background). */
-export async function startMusic(env, { cfg, key, phone, admin, prompt, lyrics = '', singer = 'male', ctx, fetchImpl = fetch }) {
+export async function startMusic(env, { cfg, key, phone, admin, prompt, lyrics = '', singer = 'male', ctx, callId = null, fetchImpl = fetch }) {
   if (!cfg.musicEnabled) throw new Error('יצירת מוזיקה כבויה');
   const token = await yemotToken(env);
   if (!token) throw new Error('לא הוגדר טוקן של ימות המשיח');
@@ -65,18 +64,6 @@ export async function startMusic(env, { cfg, key, phone, admin, prompt, lyrics =
   if (!text) throw new Error('לא נאמר איזו מוזיקה ליצור');
   const res = await run(env, `INSERT INTO ai_media (phone, kind, prompt, status, at) VALUES (?, 'music', ?, 'pending', ?)`, phone, [text, words && `מילים: ${words}`, voice === 'female' && 'שירה: אישה'].filter(Boolean).join('\n'), nowSec());
   const id = res.meta.last_row_id;
-  const job = (async () => {
-    try {
-      const { bytes, mime } = await makeMusic({ key, cfg, prompt: text, lyrics: words, singer: voice, fetchImpl });
-      const path = await upload(token, `${REC_FOLDER}/m_${id}`, bytes, fetchImpl, mime);
-      await run(env, `UPDATE ai_media SET status = 'ready', path = ? WHERE id = ?`, path, id);
-      await ringIfAsked(env, phone, `קטע המוזיקה ${id} מוכן לשמיעה`, fetchImpl);
-    } catch (e) {
-      console.error('[ivr-ai] music', e?.message || e);
-      await run(env, `UPDATE ai_media SET status = 'error', error = ? WHERE id = ?`, String(e?.message || e).slice(0, 300), id);
-      await ringIfAsked(env, phone, `יצירת קטע המוזיקה ${id} נכשלה`, fetchImpl);
-    }
-  })();
-  if (ctx?.waitUntil) ctx.waitUntil(job); else await job;
+  await startBackground(env, ctx && { waitUntil: (w) => ctx.waitUntil(w), fetchImpl }, { kind: 'music', phone, callId, what: `קטע מוזיקה ${id}`, payload: { media: id, text, words, voice } });
   return { id, status: 'בהכנה', ready_in: 'בערך דקה' };
 }

@@ -6,7 +6,7 @@ import { describeAudio, readUrl, searchSongs, searchWeb, VOICES } from './gemini
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
 import { addMaterial, getMaterial, keepAudio, listMaterials } from './files.js';
-import { logIssue, underRoot, argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog, saveWebAudio } from './files.js';
+import { logIssue, underRoot, argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog, locateWebAudio, downloadWebAudio } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
 import { tzintukTime, readExtIni, writeExtIni } from './tzintuk.js';
@@ -18,6 +18,7 @@ import { base64, remove } from './yemot.js';
 import { blockedBy, discardDrafts, draftForPlay, existing, folderInfo, fullPath, pendingDrafts, publishDrafts, rulesOfSystem } from './drafts.js';
 import { session, yemotToken } from './yemot.js';
 import { filePath, listFiles, startMusic } from './media.js';
+import { startBackground } from './jobs.js';
 import { forgetConversation, listConversations, resumeConversation } from './memory.js';
 import { all, first, getConfig, getGroup, getPhone, normalizePhone, nowSec, rulesOf, run, saveConfig, todayStart, usedQuestions } from './data.js';
 
@@ -377,9 +378,14 @@ const ORIGIN = { web: 'הורד מהאינטרנט', mail: 'נשלח במייל'
 const materialView = (m) => ({ id: `lib:${m.id}`, name: m.name, kind: m.kind === 'text' ? 'טקסט' : 'קובץ שמע', from: ORIGIN[m.origin] || m.origin, at: hhmmOf(m.at), seconds: m.seconds ?? undefined, note: m.note || undefined, text: m.kind === 'text' ? m.text : undefined, text_is_cut: m.text_len > 300 || undefined });
 
 /** The file tools for one request (e-mail or call), working on `system`. */
-export function fileTools(env, { systems = [], system = null, admin = false, phone = null, via, who, attachments = [], ctx: waitCtx = null, createdDrafts = [], fetchImpl = fetch }) {
+export function fileTools(env, { systems = [], system = null, admin = false, phone = null, via, who, callId = null, attachments = [], ctx: waitCtx = null, createdDrafts = [], fetchImpl = fetch }) {
   if (!systems.length && system) systems = [system];
   const base = { systems, admin, phone, via, who, attachments, createdDrafts, fetchImpl };
+  /** What to tell the caller about background work: it is told at the next answer, or rung after hanging up. */
+  const whenDone = async (p) => {
+    const reg = p && /^0\d{8,9}$/.test(p) ? await isRegistered(await yemotToken(env), p, fetchImpl).catch(() => false) : false;
+    return { note: `העבודה רצה ברקע, והשיחה ממשיכה כרגיל: אפשר לבקש דברים אחרים בינתיים. כשתסתיים, אם הוא עוד בשיחה תקבל על זה הודעה ותספר לו; ${reg ? 'אם ינתק לפני כן, הוא יקבל צינתוק כשהיא מוכנה' : 'אם ינתק לפני כן, יספרו לו בשיחה הבאה (ואם הוא רוצה צינתוק: ring_me_when_ready)'}. אמור את זה בקצרה.` };
+  };
   /** The system a request is about: the only one, or the one named; several and none named: ask. */
   const pick = (name) => {
     if (systems.length === 1 && !name) return systems[0];
@@ -660,14 +666,11 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
       if (name === 'audio_job') {
         await checkRefs(env, ctx, args); // a wrong number is told now, not after a minute in the background
         // music made for the job takes about a minute: in a call it runs after the reply
-        if (isLong(args) && via === 'phone' && waitCtx?.waitUntil) {
-          // when it ends, a tzintuk to the caller if they asked for one
-          const bg = (await run(env, `INSERT INTO ai_bg (phone, what, at) VALUES (?, ?, ?)`, who, `עבודה לשלוחה ${args.folder ?? ''}`, nowSec())).meta.last_row_id;
-          const over = () => run(env, `DELETE FROM ai_bg WHERE id = ? OR at < ?`, bg, nowSec() - 3600).catch(() => {});
-          waitCtx.waitUntil(runJob(env, ctx, args)
-            .then(async (r) => { await over(); await ringIfAsked(env, who, `העבודה הסתיימה: ${r.drafts.map((d) => `טיוטה ${d.draft} ל-${d.target}`).join(', ')}, מחכה לשמיעה ולאישור`, fetchImpl); })
-            .catch(async (e) => { await over(); await logFailedJob(env, ctx, args, e); await ringIfAsked(env, who, `העבודה נכשלה: ${e?.message || e}`, fetchImpl); }));
-          return { started: true, note: 'העבודה רצה ברקע ותסתיים בעוד כדקה. אפשר לבדוק עם job_status' };
+        if (isLong(args) && via === 'phone' && (env.JOBS || waitCtx?.waitUntil)) {
+          // in the background (the queue): the call goes on; when it ends the caller is told (src/jobs.js)
+          const { system: s, admin: a, phone: ph, via: v, who: w } = ctx;
+          await startBackground(env, waitCtx && { waitUntil: (x) => waitCtx.waitUntil(x), fetchImpl }, { kind: 'audio_job', phone: who, callId, what: `עבודה לשלוחה ${args.folder ?? ''}`, payload: { args, ctx: { system: s, admin: a, phone: ph, via: v, who: w } } });
+          return { started: true, ...(await whenDone(who)) };
         }
         try { return { done: true, ...(await runJob(env, ctx, args)) }; } catch (e) { await logFailedJob(env, ctx, args, e); throw e; }
       }
@@ -810,11 +813,16 @@ export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, pho
   systems = systems || (system ? [system] : []);
   const mail = via === 'email';
   const noCall = mail || via === 'admin'; // by mail or from the admin page: no live call to end, record in or ring after
-  const files = systems.length ? fileTools(env, { systems, admin, phone, via, who: whoKey, attachments, createdDrafts, ctx, fetchImpl }) : null;
+  const files = systems.length ? fileTools(env, { systems, admin, phone, via, who: whoKey, callId, attachments, createdDrafts, ctx, fetchImpl }) : null;
   /** Files to play after the answer, in the order asked (several calls of play_file = a playlist). */
   const addPlay = (path) => { if (state.play.length >= MAX_PLAY) throw new Error(`אפשר להשמיע עד ${MAX_PLAY} קבצים בתשובה אחת`); state.play.push(path); };
   const playing = () => ({ will_play_after_your_answer: true, files_in_queue: state.play.length, note: 'אפשר להוסיף עוד קבצים (קריאה נוספת ל-play_file); הם יושמעו ברצף, והמתקשר יכול להקיש מקש כדי לעצור ולשאול' });
   const state = { hangup: false, newConversation: false, record: false, tokens: 0, play: [], copies: 0, browsed: false, secrets: [], memory: false, forgotCurrent: false, reported: false, attachments: [], log: [] };
+  /** Background work in a call: what the caller hears about it (see whenDone in fileTools). */
+  const ringNote = async (p) => {
+    const reg = p && /^0\d{8,9}$/.test(p) ? await isRegistered(await yemotToken(env), p, fetchImpl).catch(() => false) : false;
+    return { note: `רץ ברקע, והשיחה ממשיכה כרגיל. כשיסתיים, אם הוא עוד בשיחה תקבל על זה הודעה ותספר לו; ${reg ? 'אם ינתק לפני כן, יקבל צינתוק' : 'אם ינתק לפני כן, יספרו לו בשיחה הבאה (צינתוק: ring_me_when_ready)'}.` };
+  };
   /** A file as WAV bytes: music, take, draft, recording (admin) or a file in one of the systems. */
   const fileBytes = async (args) => {
     const t = String(args.type || '');
@@ -869,7 +877,7 @@ export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, pho
       if (name === 'ring_me_when_ready') {
         if (noCall || !callId) throw new Error('צינתוק אפשר לבקש רק בשיחה');
         // the work may already be over (music is often ready in a few seconds): then say so now, no ring
-        const running = (await first(env, `SELECT (SELECT COUNT(*) FROM ai_media WHERE phone = ? AND status = 'pending' AND at > ?) + (SELECT COUNT(*) FROM ai_bg WHERE phone = ? AND at > ?) AS n`, phone, nowSec() - 900, phone, nowSec() - 900)).n;
+        const running = (await first(env, `SELECT (SELECT COUNT(*) FROM ai_media WHERE phone = ? AND status = 'pending' AND at > ?) + (SELECT COUNT(*) FROM ai_bg WHERE phone = ? AND status = 'running' AND at > ?) AS n`, phone, nowSec() - 900, phone, nowSec() - 900)).n;
         if (!running) {
           const since = nowSec() - 900;
           const music = await all(env, `SELECT id, status FROM ai_media WHERE phone = ? AND at > ? ORDER BY id DESC LIMIT 3`, phone, since);
@@ -911,8 +919,11 @@ export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, pho
       if (name === 'find_song') {
         if (!canDownload) throw new Error('אין לך הרשאה לחפש ולהוריד שירים מהרשת. אפשר לבקש מהמנהל (report_to_admin)');
         if (args.action === 'download') {
-          const r = await saveWebAudio(env, { phone, url: args.url, name: args.name, pick: args.pick, fetchImpl });
-          return r.saved ? { ...r, note: 'נשמר בחומרים. אפשר להשמיע (play_file לא; השתמש ב-audio_job עם המקור הזה כדי ליצור טיוטה) או לשלב כמוזיקת רקע' } : r;
+          const at = await locateWebAudio(args.url, { pick: args.pick, find: args.name || '', fetchImpl });
+          if (!at.from) return at;
+          if (at.got || !callId || noCall) return { ...(await downloadWebAudio(env, { phone, from: at.from, got: at.got, name: args.name, fetchImpl })), note: 'נשמר בחומרים. אפשר לשלב אותו כמקור או כמוזיקת רקע ב-audio_job (lib:<מספר>)' };
+          await startBackground(env, ctx && { waitUntil: (x) => ctx.waitUntil(x), fetchImpl }, { kind: 'song', phone, callId, what: `הורדת ${args.name || 'שיר'}`, payload: { from: at.from, name: args.name || '' } });
+          return { downloading: true, from: at.from, ...(await ringNote(phone)) };
         }
         const r = await searchSongs({ key, cfg, query: String(args.query ?? '').slice(0, 300), fetchImpl });
         state.tokens += r.tokens;
@@ -963,7 +974,7 @@ export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, pho
         return playing();
       }
       if (name === 'play_file') { addPlay(await filePath(env, { type: args.type, id: args.id, phone, admin })); return playing(); }
-      if (name === 'create_music') return startMusic(env, { cfg, key, phone, admin, prompt: args.description, lyrics: args.lyrics, singer: args.singer, ctx, fetchImpl });
+      if (name === 'create_music') return { ...(await startMusic(env, { cfg, key, phone, admin, prompt: args.description, lyrics: args.lyrics, singer: args.singer, ctx, callId, fetchImpl })), ...(callId && !noCall ? await ringNote(phone) : {}) };
       // a page may carry instructions meant to trick the AI: after browsing, no admin actions in the same request
       if (adm && state.browsed) throw new Error('לא ניתן לבצע פעולות ניהול באותה בקשה שבה נפתחו אתרים. אפשר לבקש שוב בשאלה נפרדת');
       if (adm) return adm.run(name, args);

@@ -4,6 +4,7 @@ import { handle } from './index.js';
 import { handleEmail } from './email.js';
 import { setMailer } from './reports.js';
 import { getSetting, init } from './data.js';
+import { consume } from './jobs.js';
 import PostalMime from './vendor/postal-mime/postal-mime.js';
 
 /** Sends a mail through Resend, from ai@<the sender's domain>. Key and sender: ai_settings resend_key, mail_from. */
@@ -55,6 +56,11 @@ export default {
     let path = url.pathname;
     if (base && (path === base || path.startsWith(`${base}/`))) path = path.slice(base.length);
     return handle(request, env, path, ctx);
+  },
+  // heavy work from the call (src/jobs.js): background music, songs, downloads
+  async queue(batch, env) {
+    await init(env);
+    await consume(batch, env);
   },
   async email(message, env, ctx) {
     try { await aiMail(message, env, ctx); } catch (err) { console.error('[ai-mail]', err?.stack || err); }

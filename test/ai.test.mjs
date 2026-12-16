@@ -2185,3 +2185,50 @@ test('songs from the web: only with the permission; a page with one file is save
   assert.ok(names({ canDownload: true }).includes('find_song'));
   await assert.rejects(callFunctions(env, { cfg: {}, phone: '0501230000' }).run('find_song', { action: 'download', url: 'https://songs.example/one' }), /אין לך הרשאה/);
 });
+
+test('background work: on the line -> told at the next answer; hung up and on the list -> a tzintuk; a passing fault is retried', async () => {
+  globalThis.__wav = await import('../src/wav.js');
+  const { env } = await setup();
+  const y = fakeYemot();
+  await putSetting(env, 'yemot_token', 'own:pw');
+  const P = '0507773333', now = Math.floor(Date.now() / 1000);
+  const wav = globalThis.__wav.encodeWav(new Int16Array(8000).fill(1000), 8000);
+  const rung = [];
+  let flaky = 1;
+  const web = async (url, opts) => {
+    const u = new URL(String(url));
+    if (u.hostname === 'songs.example') {
+      if (u.pathname === '/flaky.mp3' && flaky-- > 0) throw new Error('fetch failed');
+      return new Response(wav, { headers: { 'content-type': 'audio/mpeg' } });
+    }
+    const action = u.pathname.split('/').pop();
+    if (action === 'TzintukimListManagement') return new Response(JSON.stringify({ responseStatus: 'OK', enteres: [{ phone: P }] }));
+    if (action === 'RunTzintuk') { rung.push(Object.fromEntries(u.searchParams)); return new Response('{"responseStatus":"OK"}'); }
+    return y.fetchImpl(url, opts);
+  };
+  const { startBackground, untoldWork, consume } = await import('../src/jobs.js');
+  await env.DB.prepare(`INSERT INTO ai_calls (call_id, at) VALUES ('live', ?)`).bind(now).run();
+  await startBackground(env, { fetchImpl: web }, { kind: 'song', phone: P, callId: 'live', what: 'הורדת שיר', payload: { from: 'https://songs.example/a.mp3', name: 'שיר א' } });
+  assert.equal(rung.length, 0); // still on the line: no tzintuk
+  const told = await untoldWork(env, P);
+  assert.equal(told.length, 1);
+  assert.match(told[0].summary, /שיר א.*נשמר בחומרים/);
+  assert.equal((await untoldWork(env, P)).length, 0); // told once
+  await env.DB.prepare(`UPDATE ai_calls SET ended = ? WHERE call_id = 'live'`).bind(now).run();
+  await startBackground(env, { fetchImpl: web }, { kind: 'song', phone: P, callId: 'live', what: 'הורדת שיר', payload: { from: 'https://songs.example/b.mp3', name: 'שיר ב' } });
+  assert.equal(rung.length, 1); // hung up and on the list: rung
+  const n = await env.DB.prepare(`SELECT summary FROM ai_notify WHERE phone = ? AND status = 'sent'`).bind(P).first();
+  assert.match(n.summary, /שיר ב/);
+  // from the queue: a passing fault is retried, then it works
+  const id = (await env.DB.prepare(`INSERT INTO ai_bg (phone, what, at, call_id, kind, payload, status) VALUES (?, 'הורדה', ?, 'live', 'song', ?, 'running')`).bind(P, now, JSON.stringify({ from: 'https://songs.example/flaky.mp3' })).run()).meta.last_row_id;
+  const acts = [];
+  const msg = (attempts) => ({ body: { id }, attempts, ack: () => acts.push('ack'), retry: () => acts.push('retry') });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = web;
+  try {
+    await consume({ messages: [msg(1)] }, env);
+    await consume({ messages: [msg(2)] }, env);
+  } finally { globalThis.fetch = realFetch; }
+  assert.deepEqual(acts, ['retry', 'ack']);
+  assert.equal((await env.DB.prepare(`SELECT status FROM ai_bg WHERE id = ?`).bind(id).first()).status, 'done');
+});

@@ -11,6 +11,7 @@ import { forgetJar } from './web.js';
 import { closeBrowser } from './browser.js';
 import { playCopy, recentTakes, saveTake, systemsFor, transcribeTake } from './files.js';
 import { pendingDrafts } from './drafts.js';
+import { runningWork, untoldWork } from './jobs.js';
 import { convKey, historyOf } from './memory.js';
 import { listReports } from './reports.js';
 import { afterRegister, rememberExtension, untold } from './tzintuk.js';
@@ -171,6 +172,7 @@ async function start(c) {
     await run(c.env, `UPDATE ai_messages SET cut = 2 WHERE id = ?`, cut.id);
     lines.unshift(`בשיחה הקודמת ניתקתם לפני ששמעתם את כל התשובה על ${shorten(cut.question, 60)}. אם תרצו לשמוע אותה, בקשו זאת`);
   }
+  for (const w of await untoldWork(c.env, c.phone).catch(() => [])) lines.unshift(w.summary);
   for (const a of await untoldAnswers(c.env, c.phone).catch(() => [])) lines.unshift(`${cfg.adminName || 'המנהל'} ענה לפנייה שלכם בנושא ${a.subject}: ${a.answer}`);
   if (rules.maxQ > 0) {
     const used = await usedQuestions(c.env, c.phone, rules, c.nowMs);
@@ -307,6 +309,11 @@ async function callerInfo(c) {
   const answers = await all(env, `SELECT subject, answer FROM ai_reports WHERE phone = ? AND answer IS NOT NULL AND told = 1 AND answer_at > ? ORDER BY id DESC LIMIT 2`, phone, nowSec() - 86400).catch(() => []);
   if (answers.length) lines.push(`תשובות מהמנהל שהוא שמע בפתיחה או קיבל במייל (לשאלות המשך): ${answers.map((a) => `"${a.subject}": ${a.answer}`).join(' | ')}`);
   const cut = rules.offerCut ? await first(env, `SELECT m.question, m.answer FROM ai_messages m WHERE m.phone = ? AND m.cut = 2 AND m.at > ? AND NOT EXISTS (SELECT 1 FROM ai_messages l WHERE l.phone = m.phone AND l.id > m.id AND l.status = 'ok' AND l.call_id != ?) ORDER BY m.id DESC LIMIT 1`, phone, nowSec() - 86400, c.callId).catch(() => null) : null;
+  // background work: what still runs, and what ended since the last answer (told now, once)
+  const running = await runningWork(env, phone).catch(() => []);
+  if (running.length) lines.push(`עבודות שרצות עכשיו ברקע: ${running.map((w) => `${w.what} (מ-${hhmm(w.at)})`).join(', ')}. אם הוא שואל, אמור שזה עוד בהכנה.`);
+  const ended = await untoldWork(env, phone).catch(() => []);
+  if (ended.length) lines.push(`עבודות רקע שהסתיימו מאז התשובה הקודמת (ספר לו על זה בקצרה בתחילת התשובה, גם אם שאל על משהו אחר): ${ended.map((w) => w.summary).join(' | ')}.`);
   // the server stopped mid-question lately: the AI says so plainly instead of guessing a cause
   const crashes = await all(env, `SELECT at FROM ai_messages WHERE phone = ? AND status = 'error' AND error LIKE '%נעצר באמצע%' AND at > ? ORDER BY id DESC`, phone, nowSec() - 3 * 3600).catch(() => []);
   if (crashes.length) lines.push(`בשעות האחרונות השרת נעצר ${crashes.length === 1 ? 'פעם אחת' : `${crashes.length} פעמים`} באמצע טיפול בשאלות שלו (האחרונה ב-${hhmm(crashes[0].at)}): תקלה טכנית בשרת, והשאלות האלה לא בוצעו. אם הוא שואל מה הייתה התקלה, אמור בדיוק את זה, בלי להוסיף סיבה אחרת ובלי לומר שמישהו תיקן משהו.`);
@@ -351,6 +358,7 @@ async function hangup(env, p, fetchImpl) {
     await init(env);
     if (!p.key || p.key !== (await getKey(env)) || !p.ApiCallId) return;
     await markCut(env, p, nowSec()).catch((e) => console.error('[ivr-ai] cut', e?.message || e));
+    await run(env, `UPDATE ai_calls SET ended = ? WHERE call_id = ?`, nowSec(), String(p.ApiCallId)).catch(() => {}); // background work rings now
     await forgetJar(env, String(p.ApiCallId)); // the browser's login ends with the call
     const own = await yemotToken(env);
     // the files copied from another system to be played
