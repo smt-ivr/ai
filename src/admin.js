@@ -784,7 +784,14 @@ const ROUTES = [
   ['DELETE', /^mail-guard\/(.+)$/, async (env, req, url, m) => { await unblockMail(env, decodeURIComponent(m[1])); return json({ ok: true }); }],
   ['DELETE', /^reports\/(\d+)$/, async (env, req, url, m) => { await run(env, `DELETE FROM ai_reports WHERE id = ?`, +m[1]); return json({ ok: true }); }],
   // ---- drafts waiting to be published
-  ['GET', /^drafts$/, async (env) => json(await all(env, `SELECT d.*, s.name AS system, COALESCE(NULLIF(p.name, ''), q.name) AS client FROM ai_drafts d LEFT JOIN ai_systems s ON s.id = d.system_id LEFT JOIN ai_phones p ON p.phone = d.who LEFT JOIN ai_phones q ON (', ' || q.emails || ',') LIKE ('%, ' || d.who || ',%') ORDER BY d.id DESC LIMIT 100`))],
+  // all the drafts (waiting, uploaded, cancelled); ?phone= only one client's (made by phone or by one of the client's e-mails)
+  ['GET', /^drafts$/, async (env, req, url) => {
+    const p = url.searchParams.get('phone') ? phoneParam(url.searchParams.get('phone')) : null;
+    const mails = p ? listOf((await first(env, `SELECT emails FROM ai_phones WHERE phone = ?`, p))?.emails) : [];
+    const who = p ? [p, ...mails] : [];
+    return json(await all(env, `SELECT d.*, s.name AS system, COALESCE(NULLIF(p.name, ''), q.name) AS client FROM ai_drafts d LEFT JOIN ai_systems s ON s.id = d.system_id LEFT JOIN ai_phones p ON p.phone = d.who LEFT JOIN ai_phones q ON (', ' || q.emails || ',') LIKE ('%, ' || d.who || ',%')
+      ${who.length ? `WHERE lower(d.who) IN (${who.map(() => '?').join(', ')})` : ''} ORDER BY d.id DESC LIMIT ${p ? 200 : 300}`, ...who.map((x) => x.toLowerCase())));
+  }],
   ['GET', /^drafts\/(\d+)\/audio$/, async (env, req, url, m, ctx) => {
     try { return new Response(await draftAudio(env, +m[1], ctx.fetchImpl), { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'private, max-age=600' } }); }
     catch (e) { if (e instanceof YemotError) throw new HttpError(404, 'הטיוטה לא נמצאה'); throw e; }

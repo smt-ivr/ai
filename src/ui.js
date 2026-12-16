@@ -211,7 +211,7 @@ dialog.wide{width:min(940px,calc(100vw - 24px))}
 .msg-q{font-weight:600;white-space:pre-wrap}
 .msg-a{color:var(--ink-2);white-space:pre-wrap;margin-top:4px}
 .msg-a.err{color:var(--danger)}
-.player{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);width:min(760px,calc(100vw - 20px));background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-lg);padding:10px 14px;z-index:40;display:flex;flex-direction:column;gap:6px}
+.player{top:auto;right:auto;height:auto;margin:0;overflow:visible;color:inherit;position:fixed;bottom:14px;left:50%;transform:translateX(-50%);width:min(760px,calc(100vw - 20px));background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-lg);padding:10px 14px;z-index:40;display:flex;flex-direction:column;gap:6px}
 .player-top{display:flex;align-items:center;gap:8px;min-width:0}
 .player-t{flex:1;min-width:0;font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .player-t small{display:block;font-weight:400;color:var(--muted);font-size:12px}
@@ -380,20 +380,24 @@ async function api(path, { method = 'GET', body } = {}) {
 function ask({ title, text = '', ok = 'אישור', danger = false }) {
   return new Promise((resolve) => {
     const d = $('#ask');
+    playerOut(d);
     d.innerHTML = '<form method="dialog"><div class="dlg-head"><h2>' + esc(title) + '</h2></div><div class="dlg-body">' + (text ? '<p style="margin-top:0">' + text + '</p>' : '') + '</div>' +
       '<div class="dlg-foot"><button class="btn ' + (danger ? 'danger solid' : 'primary') + '" value="ok">' + esc(ok) + '</button><button class="btn" value="cancel">ביטול</button></div></form>';
     d.onclose = () => resolve(d.returnValue === 'ok');
     d.returnValue = '';
     d.showModal();
+    playerFront();
   });
 }
 
 function dialog(title, body, foot = '') {
   const d = $('#dlg');
   d.classList.remove('wide');
+  playerOut(d);
   d.innerHTML = '<div class="dlg-head"><h2>' + title + '</h2><button class="btn ghost icon" data-close title="סגירה">' + ic('x') + '</button></div><div class="dlg-body">' + body + '</div>' + (foot ? '<div class="dlg-foot">' + foot + '</div>' : '');
   d.querySelector('[data-close]').onclick = () => d.close();
   if (!d.open) d.showModal();
+  playerFront();
   return d;
 }
 
@@ -572,6 +576,20 @@ function msgItem(m, { del = false } = {}) {
 // ------------------------------------------------------------------ the audio player (one, at the bottom)
 const player = { a: null, url: '', name: '' };
 const mmss = (t) => { t = Math.max(0, Math.floor(t || 0)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+/**
+ * The player over everything: an open window (dialog) covers the whole page and makes the rest unclickable,
+ * so the player moves into the top open window, and back to the page when the windows close.
+ */
+/** Before a window's content is replaced: the player goes back to the page (it is not lost with the content). */
+function playerOut(d) { const el = $('#player'); if (el && d.contains(el)) document.body.appendChild(el); }
+function playerFront() {
+  const el = $('#player');
+  if (!el) return;
+  const open = [$('#ask'), $('#dlg')].find((d) => d && d.open);
+  const home = open || document.body;
+  if (el.parentNode !== home) home.appendChild(el); // moving keeps the audio playing (the Audio is not in the page)
+}
+['ask', 'dlg'].forEach((id) => { const d = document.getElementById(id); if (d) d.addEventListener('close', () => setTimeout(playerFront, 0)); });
 function playerBar() {
   let el = $('#player');
   if (el) return el;
@@ -617,6 +635,7 @@ function playBlob(blob, title, sub, name) {
   $('#plD').href = player.url; $('#plD').download = name || 'audio.wav';
   $('#plR').value = 0; $('#plC').textContent = '0:00'; $('#plL').textContent = '';
   el.hidden = false; document.body.classList.add('has-player');
+  playerFront();
   a.play().catch(() => {});
 }
 /** Fetches an audio file from the API (a recording, music, a draft) and plays it in the player. */
@@ -931,13 +950,13 @@ async function viewPhones() {
 }
 
 // The client's card: tabs inside one form (all saved together), the history apart; the buttons stay in view.
-const PANES = [['main', 'פרטים', 'users'], ['limits', 'הגבלות', 'week'], ['ai', 'AI ונושאים', 'spark'], ['mail', 'מיילים ומערכות', 'mail'], ['lib', 'חומרים', 'folder'], ['hist', 'היסטוריה', 'chat']];
+const PANES = [['main', 'פרטים', 'users'], ['limits', 'הגבלות', 'week'], ['ai', 'AI ונושאים', 'spark'], ['mail', 'מיילים ומערכות', 'mail'], ['lib', 'חומרים', 'folder'], ['drafts', 'טיוטות', 'chat'], ['hist', 'היסטוריה', 'chat']];
 async function openPhone(phone, pane) {
   const [p, cfg, groups, systems] = await Promise.all([
     phone ? api('phones/' + encodeURIComponent(phone)) : Promise.resolve({ phone: '', name: '', status: 'default', max_q: null, per: null, per_call: null, instructions: '', instr_mode: 'add', has_rules: false, used: 0, total: 0, limit: 0 }),
     api('config').then((r) => r.config), api('groups'), api('systems')]);
   const host = location.hostname.replace(/^www\./, '');
-  const panes = PANES.filter((x) => phone || (x[0] !== 'hist' && x[0] !== 'lib'));
+  const panes = PANES.filter((x) => phone || (x[0] !== 'hist' && x[0] !== 'lib' && x[0] !== 'drafts'));
   let cur = pane || store.get('ai_pane') || 'main';
   if (!panes.some((x) => x[0] === cur)) cur = 'main';
   const opt = (name, list, val) => '<select name="' + name + '">' + list.map(([k, t]) => '<option value="' + k + '"' + (String(val ?? '') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>';
@@ -978,21 +997,22 @@ async function openPhone(phone, pane) {
         : '<p class="hint">עדיין לא חוברו מערכות (בלשונית "מערכות וטיוטות").</p>') +
       '<p class="hint">בשיחה או במייל הלקוח עובד על המערכות שסומנו: קודם נוצרת טיוטה, ורק אחרי אישור היא עולה לשלוחה. עם יותר ממערכת אחת, ה-AI שואל באיזו לטפל.</p>') +
     '<p class="err" id="perr"></p></form>' +
-    (phone ? sec('hist', '<div id="phist"><div class="skel"></div><div class="skel" style="width:70%"></div></div>') + sec('lib', '<div id="plib"><div class="skel"></div></div>') : ''),
+    (phone ? sec('hist', '<div id="phist"><div class="skel"></div><div class="skel" style="width:70%"></div></div>') + sec('lib', '<div id="plib"><div class="skel"></div></div>') + sec('drafts', '<div id="pdrafts"><div class="skel"></div></div>') : ''),
     '<button class="btn primary" id="psave">' + ic('check') + ' שמירה</button>' +
     (phone ? '<button class="btn" id="preset">' + ic('reset') + ' איפוס המונה</button>' +
       (p.has_rules ? '<button class="btn danger" id="pdel">' + ic('trash') + ' הסרת ההגדרות</button>' : '') : ''));
   d.classList.add('wide');
   wirePer(d);
-  let histDone = false, libDone = false;
+  let histDone = false, libDone = false, drDone = false;
   const show = (k) => {
     cur = k; store.set('ai_pane', k);
     $$('#ptabs [data-p]', d).forEach((b) => b.classList.toggle('on', b.dataset.p === k));
     $$('[data-pane]', d).forEach((el) => { el.hidden = el.dataset.pane !== k; });
-    $('#psave').hidden = k === 'hist' || k === 'lib';
+    $('#psave').hidden = k === 'hist' || k === 'lib' || k === 'drafts';
     $('.dlg-body', d).scrollTop = 0;
     if (k === 'hist' && !histDone) { histDone = true; drawHistory(d, phone).catch(fail); }
     if (k === 'lib' && !libDone) { libDone = true; drawMaterials(d, phone).catch(fail); }
+    if (k === 'drafts' && !drDone) { drDone = true; drawDrafts($('#pdrafts', d), phone).catch(fail); }
   };
   $('#ptabs').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) show(b.dataset.p); };
   show(cur);
@@ -1025,6 +1045,26 @@ async function openPhone(phone, pane) {
 
 // what the client keeps: files sent by mail, recordings, music made, and texts (words, lyrics)
 const MAT_FROM = { mail: 'נשלח במייל', email: 'נשמר מהמייל', call: 'הוקלט בטלפון', phone: 'נשמר בשיחה', music: 'מוזיקה שנוצרה', admin: 'נוסף כאן' };
+const DSTATE = { draft: ['מחכה לאישור', 'warn'], published: ['הועלתה', 'ok'], discarded: ['בוטלה', ''] };
+/** All the drafts (or one client's), every status, with a filter; waiting ones can be heard, uploaded or cancelled. */
+async function drawDrafts(box, phone, kind) {
+  kind = kind == null ? '' : kind;
+  const rows = await api('drafts' + (phone ? '?phone=' + encodeURIComponent(phone) : ''));
+  const n = (k) => rows.filter((d) => !k || d.status === k).length;
+  const list = rows.filter((d) => !kind || d.status === kind);
+  box.innerHTML = '<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">' + [['', 'הכל'], ['draft', 'מחכות'], ['published', 'הועלו'], ['discarded', 'בוטלו']].map((k) =>
+    '<button class="btn sm ' + (kind === k[0] ? 'primary' : 'ghost') + '" data-dk="' + k[0] + '" type="button">' + k[1] + ' (' + n(k[0]) + ')</button>').join('') + '</div>' +
+    (list.length ? '<div class="card" style="margin:0">' + list.map((d) => { const st = DSTATE[d.status] || [d.status, '']; return '<div class="msg row"><div class="grow"><div class="msg-h"><b>טיוטה ' + d.id + '</b>' +
+      (phone ? '' : '<span>' + esc(d.client || d.who) + '</span>') + '<span class="chip accent">' + esc(d.system || '') + '</span><span dir="ltr">' + esc(target(d)) + '</span>' +
+      (d.seconds ? '<span class="chip">' + d.seconds + ' שנ׳</span>' : '') + '<span class="chip ' + st[1] + '">' + st[0] + '</span><span class="muted small">' + fmtDate(d.at) + (d.done_at && d.status !== 'draft' ? ' · ' + st[0] + ' ' + fmtDate(d.done_at) : '') + '</span></div></div>' +
+      (d.status !== 'discarded' ? '<button class="btn ghost sm" data-dplay="' + d.id + '">' + ic('send') + ' השמעה</button>' : '') +
+      (d.status === 'draft' ? '<button class="btn sm primary" data-dpub="' + d.id + '">' + ic('check') + ' העלאה</button><button class="btn ghost sm danger" data-ddel="' + d.id + '">' + ic('x') + ' ביטול</button>' : '') + '</div>'; }).join('') + '</div>'
+      : '<div class="empty">' + ic('chat') + 'אין טיוטות</div>');
+  const again = () => drawDrafts(box, phone, kind).catch(fail);
+  $$('[data-dk]', box).forEach((b) => { b.onclick = () => drawDrafts(box, phone, b.dataset.dk).catch(fail); });
+  draftButtons(box, again);
+}
+
 async function drawMaterials(d, phone, view) {
   const box = $('#plib', d);
   view = view || { q: '', kind: '' };
@@ -1531,29 +1571,26 @@ async function sysOverview(body) {
       '<div class="muted small">' + (x.clients.length ? 'לקוחות: ' + x.clients.map((c) => esc(c.name || c.phone)).join(', ') : 'אין לקוחות משויכים') + ' · ב-30 הימים האחרונים</div></div></div>').join('')
       : '<div class="card"><div class="empty">' + ic('phone') + 'עדיין לא חוברו מערכות. מחברים בלשונית "המערכות".</div></div>') + '</div>' +
 
-    '<div class="card"><div class="card-h"><h3>' + ic('chat') + ' טיוטות שמחכות לאישור</h3><span class="chip">' + waiting.length + '</span></div>' +
-    (waiting.length ? waiting.map((d) => '<div class="msg row"><div class="grow"><div class="msg-h"><b>' + esc(d.client || d.who) + '</b><span class="chip accent">' + esc(d.system || '') + '</span><span dir="ltr">' + esc(target(d)) + '</span>' +
-      (d.seconds ? '<span class="chip">' + d.seconds + ' שנ׳</span>' : '') + '<span>' + fmtDate(d.at) + '</span><span class="chip">' + (SVIA[d.via] || '') + '</span></div></div>' +
-      '<button class="btn ghost sm" data-dplay="' + d.id + '">' + ic('send') + ' השמעה</button><button class="btn sm primary" data-dpub="' + d.id + '">' + ic('check') + ' העלאה</button><button class="btn ghost sm danger" data-ddel="' + d.id + '">' + ic('x') + ' ביטול</button></div>').join('')
-      : '<div class="empty">' + ic('chat') + 'אין טיוטות שמחכות</div>') + '</div>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('chat') + ' טיוטות</h3><span class="chip">' + waiting.length + ' מחכות</span></div><div class="card-b" id="allDrafts"><div class="skel"></div></div></div>' +
 
     '<div class="card"><div class="card-h"><h3>' + ic('reset') + ' מה קרה לאחרונה</h3><button class="btn ghost sm" id="allAct">כל הפעולות ←</button></div><div class="card-b">' +
     (recent.items.length ? actList(recent.items.slice(0, 12)) : '<div class="empty">' + ic('reset') + 'עדיין לא בוצעו פעולות</div>') + '</div></div>' +
     '<p class="hint">מייל ל-<b dir="ltr">ai@' + esc(host) + '</b> עם קובץ שמע, או שיחה מהטלפון של לקוח, יוצרים קודם טיוטה: שומעים אותה, ורק אחרי אישור היא עולה לשלוחה.</p>';
   $$('[data-go]', body).forEach((c) => { c.onclick = () => { state.systems = 'activity'; state.act = { system: c.dataset.go }; viewSystems().catch(fail); }; });
   $('#allAct').onclick = () => { state.systems = 'activity'; state.act = {}; viewSystems().catch(fail); };
-  draftButtons(body);
+  drawDrafts($('#allDrafts', body), null, waiting.length ? 'draft' : '').catch(fail);
 }
 
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-fplay]');
   if (b) playUrl(b, 'systems/' + b.dataset.fplay + '/file?path=' + encodeURIComponent(b.dataset.fpath), 'הקובץ שהועלה', b.dataset.fpath);
 });
-function draftButtons(main) {
+function draftButtons(main, reload) {
+  reload = reload || (() => viewSystems().catch(fail));
   $$('[data-dplay]', main).forEach((b) => { b.onclick = () => playUrl(b, 'drafts/' + b.dataset.dplay + '/audio', 'טיוטה ' + b.dataset.dplay); });
   $$('[data-ddel]', main).forEach((b) => { b.onclick = async () => {
     if (!(await ask({ title: 'ביטול הטיוטה', text: 'הטיוטה לא תעלה למערכת ותימחק.', ok: 'ביטול הטיוטה', danger: true }))) return;
-    try { await api('drafts/' + b.dataset.ddel, { method: 'DELETE' }); toast('בוטלה'); viewSystems().catch(fail); } catch (e) { fail(e); }
+    try { await api('drafts/' + b.dataset.ddel, { method: 'DELETE' }); toast('בוטלה'); reload(); } catch (e) { fail(e); }
   }; });
   $$('[data-dpub]', main).forEach((b) => { b.onclick = async () => {
     const id = b.dataset.dpub;
@@ -1565,7 +1602,7 @@ function draftButtons(main) {
         r = await api('drafts/' + id + '/publish', { method: 'POST', body: { overwrite: true } });
       }
       if ((r.problems || []).length) throw new Error(r.problems[0].problem);
-      toast('הועלה: ' + r.published.map((x) => x.uploaded).join(', ')); viewSystems().catch(fail);
+      toast('הועלה: ' + r.published.map((x) => x.uploaded).join(', ')); reload();
     } catch (e) { fail(e); }
   }; });
 }
