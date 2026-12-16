@@ -500,6 +500,8 @@ export async function downloadWebAudio(env, { phone, from, got = null, name = ''
   const t0 = Date.now();
   try {
     const r = got || (await fetchSong(env, from, fetchImpl));
+    const { isVideo, NO_VIDEO } = await import('./songs.js');
+    if (isVideo(r)) throw new Error(NO_VIDEO);
     if (!isAudio(r)) throw new Error('הקישור לא הוביל לקובץ שמע (אולי צריך להיכנס לאתר כדי להוריד)');
     const real = r.fname || decodeURIComponent(String(r.url || from).split('#').pop().split('/').filter(Boolean).pop()?.split('?')[0] || '');
     const file = (/\.\w{2,4}$/.test(real) ? real : '').slice(0, 80);

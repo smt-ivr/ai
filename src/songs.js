@@ -101,6 +101,7 @@ export async function fetchStream(url, fetchImpl = fetch) {
   let { t, u } = await text(url);
   if (!/#EXTM3U/.test(t)) throw new Error('הכתובת אינה רשימת השמעה של זרם');
   if (/#EXT-X-STREAM-INF/.test(t)) { // a master playlist: the first quality
+    if (/RESOLUTION=|avc1|hvc1|hev1/i.test(t)) throw new Error(NO_VIDEO);
     const v = t.split(/\r?\n/).find((l) => l.trim() && !l.startsWith('#'));
     if (!v) throw new Error('ברשימת ההשמעה אין זרם');
     ({ t, u } = await text(new URL(v.trim(), u).href));
@@ -121,11 +122,28 @@ export async function fetchStream(url, fetchImpl = fetch) {
   }
   const bytes = new Uint8Array(size); let at = 0;
   for (const b of parts) { bytes.set(b, at); at += b.length; }
-  const ts = /\.ts(\?|$)/i.test(pieces[0]);
+  if (/\.(ts|m4s|mp4)(\?|$)/i.test(pieces[0]) || /RESOLUTION=|avc1|hvc1/i.test(t)) throw new Error(NO_VIDEO);
+  const ts = false;
   return { bytes, type: ts ? 'video/mp2t' : 'audio/aac', url, fname: ts ? 'song.ts' : 'song.aac', pieces: pieces.length };
 }
 
-export const isAudio = (r) => /^audio\/|application\/octet-stream|video\/mp4|video\/mp2t|binary/.test(r.type) || (AUDIO_EXT.test(r.url) && !/html/.test(r.type));
+/** Video (clips, films) is never downloaded: by address, by type, or by what the file really is. */
+export const NO_VIDEO = 'זה סרטון או קליפ (וידאו). מורידים רק שירים (קבצי שמע), לעולם לא סרטונים, קליפים או סרטים';
+export const VIDEO_EXT = /\.(mp4|m4v|mkv|webm|avi|mov|wmv|flv|3gp|mpg|mpeg|ts|m2ts|vob)(\?|#|$)/i;
+export const VIDEO_SITE = /(^|\.)(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|facebook\.com|instagram\.com|rumble\.com)$/i;
+export function isVideo(r) {
+  const b = r.bytes || new Uint8Array();
+  const tag = (o, n) => String.fromCharCode(...b.slice(o, o + n));
+  if (/^video\//i.test(r.type || '')) return true;
+  if (tag(4, 4) === 'ftyp' && !/^M4[ABP] /.test(tag(8, 4))) return true; // MP4/MOV (an M4A song is ftyp M4A)
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return true; // Matroska / WebM
+  if (tag(0, 4) === 'RIFF' && tag(8, 4) === 'AVI ') return true;
+  if (tag(0, 3) === 'FLV') return true;
+  if (b[0] === 0x47 && b[188] === 0x47) return true; // MPEG-TS
+  if (b[0] === 0x00 && b[1] === 0x00 && b[2] === 0x01 && (b[3] === 0xba || b[3] === 0xb3)) return true; // MPEG program
+  return false;
+}
+export const isAudio = (r) => !isVideo(r) && (/^audio\/|application\/octet-stream|binary/.test(r.type) || (AUDIO_EXT.test(r.url) && !/html/.test(r.type)));
 const blocked = (e) => [401, 403, 429, 503].includes(e?.status) || /challenge|cloudflare|captcha/i.test(String(e?.message || ''));
 
 /** The audio files a page links to or embeds, the likely ones first. */
@@ -137,6 +155,7 @@ export function audioLinks(html, base) {
   for (const m of html.matchAll(/https?:\\?\/\\?\/[^"'\s<>]+?\.(?:mp3|m4a|ogg|wav)\b[^"'\s<>]*/gi)) add(m[0].replace(/\\\//g, '/'));
   for (const m of html.matchAll(/https?:\\?\/\\?\/[^"'\s<>]+?\.m3u8\b[^"'\s<>]*/gi)) add(m[0].replace(/\\\//g, '/'));
   for (const m of html.matchAll(/https?:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^"'\s<>]*id=)[\w-]{10,}/gi)) add(m[0]);
+  for (const u of [...found]) if (VIDEO_EXT.test(u) || VIDEO_SITE.test(siteOf(u))) found.delete(u);
   return [...found].sort((a, b) => (/\.mp3/i.test(b) ? 1 : 0) - (/\.mp3/i.test(a) ? 1 : 0)).slice(0, 25);
 }
 
@@ -198,6 +217,7 @@ async function browserFile(env, url) {
  */
 export async function locateSong(env, url, { pick = 0, find = '', browser = true, fetchImpl = fetch } = {}) {
   if (!/^https?:\/\//i.test(String(url || ''))) throw new Error('צריך כתובת מלאה (https://...)');
+  if (VIDEO_SITE.test(siteOf(url)) || VIDEO_EXT.test(String(url).split('#')[0])) throw new Error(NO_VIDEO);
   const d = driveLink(url);
   if (d?.kind === 'file') return { from: driveFileUrl(d.id), drive: d.id };
   if (d?.kind === 'folder') {
@@ -211,7 +231,7 @@ export async function locateSong(env, url, { pick = 0, find = '', browser = true
       return choose(hits.map((f) => ({ url: f.url, name: `${f.folder}${f.name}` })), pick, url, 'בתיקייה');
     }
     if (!browser) return { needs_index: true, indexing: src?.state === 'indexing', source: src?.id || null, page: url };
-    const files = (await driveFolder(d.id, fetchImpl)).filter((f) => AUDIO_EXT.test(f.name) || !/\.\w{2,4}$/.test(f.name));
+    const files = (await driveFolder(d.id, fetchImpl)).filter((f) => AUDIO_EXT.test(f.name));
     return choose(files.map((f) => ({ url: driveFileUrl(f.id), name: `${f.folder}${f.name}` })), pick, url, 'בתיקייה');
   }
   if (AUDIO_EXT.test(url)) return { from: String(url) };
@@ -311,7 +331,7 @@ export async function indexSource(env, id, fetchImpl = fetch) {
   try {
     if (d.kind === 'folder') {
       info = await driveFolder(d.id, fetchImpl, { report: true });
-      files = info.files.filter((f) => AUDIO_EXT.test(f.name) || !/\.\w{2,4}$/.test(f.name));
+      files = info.files.filter((f) => AUDIO_EXT.test(f.name));
       if (!files.length) throw new Error(info.files.length ? `בתיקייה יש ${info.files.length} קבצים, אבל אף אחד מהם אינו קובץ שמע` : 'התיקייה ריקה');
     } else files = [{ id: d.id, name: s.name || 'קובץ מדרייב', folder: '' }];
   } catch (e) {

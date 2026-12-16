@@ -2414,3 +2414,21 @@ test('the sweep: work that never started is sent again once; stuck work ends as 
   assert.equal(slow.length, 1);
   delete env.JOBS; delete env.SLOW;
 });
+
+test('songs only: a clip, a film or a video site is never downloaded', async () => {
+  const S = await import('../src/songs.js');
+  await assert.rejects(S.locateSong({}, 'https://www.youtube.com/watch?v=abc'), /סרטון/);
+  await assert.rejects(S.locateSong({}, 'https://dl.example/Bonei-Olam-Wonder-Child.mp4?dl=1'), /סרטון/);
+  const mp4 = new Uint8Array(64); mp4.set([0, 0, 0, 32, 102, 116, 121, 112, 105, 115, 111, 109]); // ftyp isom
+  const m4a = new Uint8Array(64); m4a.set([0, 0, 0, 32, 102, 116, 121, 112, 77, 52, 65, 32]); // ftyp M4A
+  assert.ok(S.isVideo({ bytes: mp4, type: 'application/octet-stream' }));
+  assert.ok(!S.isAudio({ bytes: mp4, type: 'application/octet-stream', url: 'https://x/a' }));
+  assert.ok(S.isAudio({ bytes: m4a, type: 'audio/mp4', url: 'https://x/a.m4a' }));
+  assert.ok(S.isVideo({ bytes: new Uint8Array(4), type: 'video/mp4' }));
+  assert.deepEqual(S.audioLinks('<a href="https://x/a.mp3">a</a><a href="https://youtu.be/x.mp3">b</a><source src="https://x/clip.mp4">', 'https://x/'), ['https://x/a.mp3']);
+  // a file that turns out to be a film is not saved
+  const { env } = await setup();
+  await putSetting(env, 'yemot_token', 'own:pw');
+  const { downloadWebAudio } = await import('../src/files.js');
+  await assert.rejects(downloadWebAudio(env, { phone: '0501234000', from: 'https://x/song', got: { bytes: mp4, type: 'application/octet-stream', url: 'https://x/song' } }), /סרטון/);
+});
