@@ -320,7 +320,7 @@ export async function addSource(env, { url, name = '', note = '', tips = '', by 
   if (!/^https?:\/\//i.test(u)) throw new Error('צריך כתובת מלאה (https://...)');
   const d = driveLink(u);
   const kind = d ? `drive_${d.kind}` : 'site';
-  const old = await first(env, `SELECT id, files, state FROM ai_song_sources WHERE url = ? OR (? <> '' AND url LIKE ?)`, u, d?.id || '', `%${d?.id || '#'}%`);
+  const old = await first(env, `SELECT id, files, state, state_at FROM ai_song_sources WHERE url = ? OR (? <> '' AND url LIKE ?)`, u, d?.id || '', `%${d?.id || '#'}%`);
   if (old && d && !old.files && old.state !== 'indexing') return { id: old.id, kind, again: true, ...(await indexLater(env, old.id, fetchImpl, waitCtx)) };
   if (old) throw new Error(old.state === 'indexing' ? 'המקור כבר קיים, והתיקייה נקראת עכשיו' : `המקור כבר קיים (${old.id})`);
   const id = (await run(env, `INSERT INTO ai_song_sources (url, kind, name, note, tips, added_by, at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -329,32 +329,83 @@ export async function addSource(env, { url, name = '', note = '', tips = '', by 
 }
 
 /** Reads a Drive source again: its files go to the index. */
-export async function indexSource(env, id, fetchImpl = fetch) {
+const MAX_INDEX = 150000; // songs kept for one source
+/**
+ * Reads a Drive source into the index, in parts that each fit in one background job: the folders still to read
+ * are kept with the source, and the next part goes on from there. The old index stays searchable until the new
+ * one is complete. Returns { files, folders, more } (more: another part is needed).
+ */
+export async function indexSource(env, id, fetchImpl = fetch, { budgetMs = 8 * 60 * 1000, together = 10 } = {}) {
   const s = await first(env, `SELECT * FROM ai_song_sources WHERE id = ?`, Number(id));
   if (!s) throw new Error('המקור לא נמצא');
   const d = driveLink(s.url);
   if (!d) return { files: 0 };
-  let files, info = { folders: 1, failed: [], cut: false };
+  const t0 = Date.now();
+  if (d.kind !== 'folder') {
+    await run(env, `DELETE FROM ai_song_files WHERE source_id = ?`, s.id);
+    const name = s.name || 'קובץ מדרייב';
+    await run(env, `INSERT INTO ai_song_files (source_id, name, folder, url, at, gen, skel) VALUES (?, ?, '', ?, ?, 0, ?)`, s.id, name, driveFileUrl(d.id), nowSec(), skel(name));
+    await run(env, `UPDATE ai_song_sources SET indexed_at = ?, files = 1, folders = 0, last_error = NULL, state = 'ready', crawl = NULL WHERE id = ?`, nowSec(), s.id);
+    return { files: 1, folders: 0 };
+  }
+  let c = null;
+  try { c = s.crawl ? JSON.parse(s.crawl) : null; } catch { c = null; }
+  if (!c) {
+    // a new reading: the top folder is checked now, so a wrong or private link is said at once
+    const top = await driveFolderPage(d.id, fetchImpl).catch(async (e) => {
+      await run(env, `UPDATE ai_song_sources SET last_error = ?, last_at = ?, state = 'error' WHERE id = ?`, String(e?.message || e).slice(0, 300), nowSec(), s.id);
+      throw e;
+    });
+    c = { gen: (s.gen || 0) + 1, queue: top.folders.map((f) => ({ id: f.id, path: `${f.name}/`, depth: 1 })), folders: 1, failed: [], files: 0 };
+    c.files += await saveFiles(env, s.id, c.gen, top.files, '');
+  }
   await run(env, `UPDATE ai_song_sources SET state = 'indexing', state_at = ? WHERE id = ?`, nowSec(), s.id);
-  try {
-    if (d.kind === 'folder') {
-      info = await driveFolder(d.id, fetchImpl, { report: true });
-      files = info.files.filter((f) => AUDIO_EXT.test(f.name));
-      if (!files.length) throw new Error(info.files.length ? `בתיקייה יש ${info.files.length} קבצים, אבל אף אחד מהם אינו קובץ שמע` : 'התיקייה ריקה');
-    } else files = [{ id: d.id, name: s.name || 'קובץ מדרייב', folder: '' }];
-  } catch (e) {
-    await run(env, `UPDATE ai_song_sources SET last_error = ?, last_at = ?, state = 'error' WHERE id = ?`, String(e?.message || e).slice(0, 300), nowSec(), s.id);
-    throw e;
+  while (c.queue.length && c.files < MAX_INDEX && Date.now() - t0 < budgetMs) {
+    const batch = c.queue.splice(0, together);
+    const pages = await Promise.all(batch.map((b) => driveFolderPage(b.id, fetchImpl).then((p) => ({ b, p }), (e) => ({ b, e }))));
+    for (const { b, p, e } of pages) {
+      if (e) { if (c.failed.length < 50) c.failed.push(`${b.path} (${String(e.message || e).slice(0, 60)})`); continue; }
+      c.folders++;
+      c.files += await saveFiles(env, s.id, c.gen, p.files, b.path);
+      if (b.depth < 12) c.queue.push(...p.folders.map((f) => ({ id: f.id, path: `${b.path}${f.name}/`, depth: b.depth + 1 })));
+    }
   }
-  await run(env, `DELETE FROM ai_song_files WHERE source_id = ?`, s.id);
-  for (let i = 0; i < files.length; i += 18) {
-    const part = files.slice(i, i + 18);
-    await run(env, `INSERT INTO ai_song_files (source_id, name, folder, url, at) VALUES ${part.map(() => '(?, ?, ?, ?, ?)').join(', ')}`,
-      ...part.flatMap((f) => [s.id, f.name.slice(0, 200), f.folder.slice(0, 200), driveFileUrl(f.id), nowSec()]));
+  if (c.queue.length && c.files < MAX_INDEX) {
+    await run(env, `UPDATE ai_song_sources SET crawl = ?, state = 'indexing', state_at = ?, last_error = ? WHERE id = ?`, JSON.stringify(c), nowSec(), `נקראו עד עכשיו ${c.files} שירים מ-${c.folders} תיקיות, ממשיך…`, s.id);
+    return { files: c.files, folders: c.folders, more: true, left: c.queue.length };
   }
-  const warn = info.failed.length ? `${info.failed.length} תיקיות לא נקראו: ${info.failed.slice(0, 5).join(', ')}` : info.cut ? 'התיקייה גדולה מאוד: נקראו רק חלק מהקבצים' : null;
-  await run(env, `UPDATE ai_song_sources SET indexed_at = ?, files = ?, folders = ?, last_error = ?, state = 'ready' WHERE id = ?`, nowSec(), files.length, info.folders, warn, s.id);
-  return { files: files.length, folders: info.folders, ...(warn ? { warning: warn } : {}) };
+  // complete: the new index replaces the old one
+  await run(env, `DELETE FROM ai_song_files WHERE source_id = ? AND COALESCE(gen, 0) <> ?`, s.id, c.gen);
+  if (!c.files) {
+    await run(env, `UPDATE ai_song_sources SET state = 'error', crawl = NULL, gen = ?, files = 0, last_error = 'אין בתיקייה קבצי שמע' WHERE id = ?`, c.gen, s.id);
+    throw new Error('אין בתיקייה קבצי שמע');
+  }
+  const warn = c.failed.length ? `${c.failed.length} תיקיות לא נקראו: ${c.failed.slice(0, 5).join(', ')}` : c.queue.length ? 'התיקייה גדולה מאוד: נקראו רק חלק מהקבצים' : null;
+  await run(env, `UPDATE ai_song_sources SET indexed_at = ?, files = ?, folders = ?, last_error = ?, state = 'ready', crawl = NULL, gen = ? WHERE id = ?`, nowSec(), c.files, c.folders, warn, c.gen, s.id);
+  return { files: c.files, folders: c.folders, ...(warn ? { warning: warn } : {}) };
+}
+
+/** The audio files of one folder into the index (14 rows a statement: D1 takes up to 100 values). */
+async function saveFiles(env, sourceId, gen, files, folder) {
+  const audio = files.filter((f) => AUDIO_EXT.test(f.name));
+  for (let i = 0; i < audio.length; i += 14) {
+    const part = audio.slice(i, i + 14);
+    await run(env, `INSERT INTO ai_song_files (source_id, name, folder, url, at, gen, skel) VALUES ${part.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+      ...part.flatMap((f) => [sourceId, f.name.slice(0, 200), folder.slice(0, 300), driveFileUrl(f.id), nowSec(), gen, skel(`${folder} ${f.name}`).slice(0, 400)]));
+  }
+  return audio.length;
+}
+
+/**
+ * The letters a name is written with, for spellings that differ (שוורץ / שווארץ, אפריון / אפיריון): the
+ * vowel letters (א ו י ע ה) inside words are dropped, and final letters become regular ones.
+ */
+const FINAL = { 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ' };
+export function skel(text) {
+  return norm(String(text || '').replace(/\.(mp3|wav|m4a|ogg|oga|aac|flac|opus|wma)\b/gi, '').replace(/[/|&+]/g, ' ')).split(' ').map((w) => {
+    const x = w.replace(/[ךםןףץ]/g, (ch) => FINAL[ch]);
+    return /[א-ת]/.test(x) ? x[0] + x.slice(1).replace(/[אויעה]/g, '') : x;
+  }).filter(Boolean).join(' ');
 }
 
 const norm = (s) => String(s || '').toLowerCase().replace(/["'׳״`´\-_.,()]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -363,17 +414,20 @@ export async function findInSources(env, query, limit = 12, { source = null } = 
   const words = [...new Set(norm(query).split(' ').filter((w) => w.length > 1))].slice(0, 6);
   if (!words.length) return [];
   const hay = `(f.folder || ' ' || f.name)`;
-  const score = words.map(() => `(CASE WHEN ${hay} LIKE ? THEN 1 ELSE 0 END)`).join(' + ');
+  const one = `(${hay} LIKE ? OR COALESCE(f.skel, '') LIKE ?)`;
+  const score = words.map(() => `(CASE WHEN ${one} THEN 1 ELSE 0 END)`).join(' + ');
+  const pairs = words.flatMap((w) => [`%${w}%`, `%${skel(w) || w}%`]);
   const rows = await all(env, `SELECT f.name, f.folder, f.url, s.name AS source, (${score}) AS score FROM ai_song_files f JOIN ai_song_sources s ON s.id = f.source_id
-    WHERE (${words.map(() => `${hay} LIKE ?`).join(' OR ')}) ${source ? 'AND s.id = ?' : ''} ORDER BY score DESC, f.folder, f.name LIMIT 400`,
-  ...words.map((w) => `%${w}%`), ...words.map((w) => `%${w}%`), ...(source ? [source] : []));
+    WHERE (${words.map(() => one).join(' OR ')}) ${source ? 'AND s.id = ?' : ''} ORDER BY score DESC, f.folder, f.name LIMIT 400`,
+  ...pairs, ...pairs, ...(source ? [source] : []));
   if (!rows.length) return [];
   const best = rows[0].score;
   const top = rows.filter((r) => r.score === best);
   // many hits in one folder with the words in its name: an album
   const byFolder = new Map();
   for (const r of top) byFolder.set(r.folder, (byFolder.get(r.folder) || 0) + 1);
-  const albums = [...byFolder].filter(([f, n]) => n > 2 && words.filter((w) => norm(f).includes(w)).length >= Math.min(2, words.length)).map(([f]) => f);
+  const inName = (f, w) => norm(f).includes(w) || skel(f).includes(skel(w));
+  const albums = [...byFolder].filter(([f, n]) => n > 2 && words.filter((w) => inName(f, w)).length >= Math.min(2, words.length)).map(([f]) => f);
   if (albums.length) {
     return albums.slice(0, 3).map((folder) => {
       const songs = top.filter((r) => r.folder === folder).sort((a, b) => a.name.localeCompare(b.name, 'he', { numeric: true }));

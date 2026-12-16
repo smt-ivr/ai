@@ -69,6 +69,10 @@ async function doWork(env, row, p, fetchImpl) {
   if (row.kind === 'index') {
     const { indexSource } = await import('./songs.js');
     const r = await indexSource(env, p.source, fetchImpl);
+    if (r.more) {
+      await startBackground(env, { fetchImpl }, { kind: 'index', phone: '', what: row.what, payload: { source: p.source, part: (p.part || 1) + 1 } });
+      return `חלק ${p.part || 1}: נקראו עד עכשיו ${r.files} שירים מ-${r.folders} תיקיות; ממשיך בחלק הבא (נשארו ${r.left} תיקיות)`;
+    }
     return `נקראו ${r.files} שירים מ-${r.folders} תיקיות${r.warning ? ` (${r.warning})` : ''}`;
   }
   throw new Error(`סוג עבודה לא מוכר: ${row.kind}`);

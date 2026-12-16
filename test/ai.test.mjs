@@ -2478,3 +2478,32 @@ test('a big song (over 45MB) goes to Yemot as it arrives, with its exact length,
   assert.ok(sent.n > size);
   assert.match(sent.head, /name="convertAudio"/);
 });
+
+test('a big Drive folder is read in parts (the old index stays until the new one is whole); spellings that differ still match', async () => {
+  const { env } = await setup();
+  const S = await import('../src/songs.js');
+  assert.equal(S.skel('שוורץ'), S.skel('שווארץ'));
+  assert.equal(S.skel('אפריון'), S.skel('אפיריון'));
+  const entry = (id, name, folder) => `<div class="flip-entry" id="entry-${id}"><a href="https://drive.google.com/${folder ? 'drive/folders' : 'file/d'}/${id}/view"><div class="flip-entry-title">${name}</div></a></div>`;
+  const web = async (url) => {
+    const u = String(url);
+    if (u.includes('id=1Top00000000')) return new Response(entry('1Singers00000', 'זמרים', true) + entry('1Pic000000000', 'cover.jpg'));
+    if (u.includes('id=1Singers00000')) return new Response(entry('1Amsh00000000', 'אברהם מרדכי שווארץ', true));
+    if (u.includes('id=1Amsh00000000')) return new Response(entry('1Alb000000000', 'אפיריון', true));
+    if (u.includes('id=1Alb000000000')) return new Response(['01 אפיריון.mp3', '02 ניגון.mp3', '03 שבת.mp3'].map((n, i) => entry(`1Song${i}0000000`, n)).join(''));
+    return new Response('', { status: 404 });
+  };
+  const id = (await env.DB.prepare(`INSERT INTO ai_song_sources (url, kind, name, at) VALUES ('https://drive.google.com/drive/folders/1Top00000000', 'drive_folder', 'מאגר', 1)`).run()).meta.last_row_id;
+  await env.DB.prepare(`INSERT INTO ai_song_files (source_id, name, folder, url, at) VALUES (?, 'ישן.mp3', '', 'https://drive.google.com/file/d/1Old000000000/view', 1)`).bind(id).run();
+  const a = await S.indexSource(env, id, web, { budgetMs: 0 });
+  assert.equal(a.more, true);
+  assert.ok((await env.DB.prepare(`SELECT COUNT(*) AS n FROM ai_song_files WHERE source_id = ? AND name = 'ישן.mp3'`).bind(id).first()).n === 1); // still searchable
+  const b = await S.indexSource(env, id, web);
+  assert.ok(!b.more);
+  assert.equal(b.files, 3);
+  const names = (await env.DB.prepare(`SELECT name FROM ai_song_files WHERE source_id = ? ORDER BY name`).bind(id).all()).results.map((r) => r.name);
+  assert.deepEqual(names, ['01 אפיריון.mp3', '02 ניגון.mp3', '03 שבת.mp3']); // the old one is gone, the picture left out
+  const r = await S.findInSources(env, 'אפריון אברהם מרדכי שוורץ');
+  assert.equal(r[0].album, 'זמרים/אברהם מרדכי שווארץ/אפיריון');
+  assert.equal(r[0].songs[0].name, '01 אפיריון.mp3');
+});

@@ -960,7 +960,7 @@ export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, pho
         const S = await import('./songs.js');
         const bgCtx = ctx && { waitUntil: (x) => ctx.waitUntil(x), fetchImpl };
         const srcOf = async () => {
-          const all_ = await all(env, `SELECT id, name, url, files, state FROM ai_song_sources ORDER BY id`);
+          const all_ = await all(env, `SELECT id, name, url, files, state, state_at FROM ai_song_sources ORDER BY id`);
           const n = String(args.folder_source || '').trim();
           const hit = all_.find((x) => x.name === n) || all_.find((x) => n && (x.name.includes(n) || n.includes(x.name)));
           if (!hit) throw new Error(`לא מצאתי תיקייה בשם הזה. התיקיות: ${all_.map((x) => x.name).join(', ') || 'אין'}`);
@@ -972,7 +972,7 @@ export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, pho
         }
         if (args.action === 'refresh') {
           const src = await srcOf();
-          if (src.state === 'indexing') return { already: true, note: 'התיקייה כבר נקראת עכשיו ברקע' };
+          if (src.state === 'indexing' && nowSec() - (src.state_at || 0) < 20 * 60) return { already: true, note: 'התיקייה כבר נקראת עכשיו ברקע (תיקייה גדולה נקראת בכמה חלקים)' };
           const r = await S.indexLater(env, src.id, fetchImpl, bgCtx || { fetchImpl });
           if (r.indexed?.error) return { refreshed: false, error: r.indexed.error };
           return { refreshing: true, note: 'התיקייה נקראת מחדש ברקע (תיקייה גדולה לוקחת כמה דקות). אמור לו שאפשר לבקש שוב בעוד רגע' };
