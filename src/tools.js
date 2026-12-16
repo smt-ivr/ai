@@ -324,7 +324,7 @@ export const FILE_DECLARATIONS = [
       when: { type: 'STRING', description: 'לתזמון מראש: תאריך ושעה בשעון ישראל, בצורה 2026-12-16 20:30. בצינתוק קבוע כל שבוע: רק השעה, 20:30. ריק = עכשיו' },
       days: { type: 'ARRAY', items: { type: 'INTEGER' }, description: 'צינתוק קבוע כל שבוע בימים אלה (0 ראשון עד 6 שבת), בשעה שב-when' },
       skip_holy: { type: 'BOOLEAN', description: 'בתזמון: לא לצלצל בשבת ובחג (ברירת מחדל כן)' },
-      action: { type: 'STRING', enum: ['send', 'scheduled', 'cancel', 'members'], description: 'send שליחה או תזמון (ברירת מחדל), scheduled רשימת הצינתוקים המתוזמנים, cancel ביטול צינתוק מתוזמן, members מי רשום ברשימה (מספרים ושמות; למנהל בלבד)' },
+      action: { type: 'STRING', enum: ['send', 'scheduled', 'cancel', 'members'], description: 'send שליחה או תזמון (ברירת מחדל), scheduled רשימת הצינתוקים המתוזמנים, cancel ביטול צינתוק מתוזמן, members מי רשום ברשימה (מספרים ושמות)' },
       task_id: { type: 'INTEGER', description: 'בביטול: מספר הצינתוק המתוזמן' },
       caller_id: { type: 'STRING', description: 'הזיהוי היוצא של הצינתוק (מספר מאושר במערכת), לפי הנחיות המערכת לרשימה הזו' },
       confirmed: { type: 'BOOLEAN', description: 'רק אחרי אישור מפורש' } } },
@@ -482,7 +482,6 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         }
         const lists = (await systemLists(sys.token, fetchImpl)).filter((x) => !own.lists.length || own.lists.includes(x.name));
         if (args.action === 'members') {
-          if (!admin) throw new Error('רק המנהל יכול לראות מי רשום ברשימות הצינתוקים. אפשר לבקש ממנו (report_to_admin)');
           if (!args.list) return { system: sys.name, lists, note: 'לאיזו רשימה? (list)' };
           const ml = lists.find((x) => x.name === String(args.list).trim());
           if (!ml) throw new Error(`אין רשימה בשם ${args.list}. יש: ${lists.map((x) => x.name).join(', ')}`);
