@@ -973,6 +973,11 @@ export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, pho
             await startBackground(env, bgCtx, { kind: 'song', phone, callId, what: `הורדת ${args.name || 'שיר'}`, payload: { url: args.url, name: args.name || '', pick: args.pick || 0, locate: true } });
             return { downloading: true, via: 'דפדפן', ...(await ringNote(phone)), note2: 'האתר חוסם הורדה רגילה, אז נכנסים אליו עם דפדפן אמיתי ברקע. אם יימצאו כמה קבצים, תקבל את הרשימה ותשאל איזה' };
           }
+          if (at.needs_index) {
+            // a Drive folder is never read during a call (a big one takes minutes): it is read in the background
+            if (!at.indexing) { const r = await S.addSource(env, { url: args.url, name: args.name || '', by: phone || who }, fetchImpl, bgCtx || { fetchImpl }).catch((e) => ({ indexed: { error: String(e?.message || e) } })); if (r.indexed?.error) return { downloaded: false, error: r.indexed.error }; }
+            return { downloaded: false, indexing: true, note: 'זו תיקיית דרייב שעוד לא נקראה. היא נקראת עכשיו ברקע (תיקייה גדולה לוקחת כמה דקות). אמור לו שבעוד כמה דקות אפשר לבקש שיר ממנה בשם, ואל תחכה בשיחה' };
+          }
           if (!at.from) return at;
           if (at.got || !inCall) return { ...(await downloadWebAudio(env, { phone, from: at.from, got: at.got, name: args.name || at.name, fetchImpl })), note: 'נשמר בחומרים. אמור מאיזה אתר (site) הוא הורד, ואפשר לשלב אותו כמקור או כמוזיקת רקע ב-audio_job (lib:<מספר>)' };
           await startBackground(env, bgCtx, { kind: 'song', phone, callId, what: `הורדת ${args.name || at.name || 'שיר'}`, payload: { from: at.from, name: args.name || at.name || '' } });

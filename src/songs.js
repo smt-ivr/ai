@@ -201,6 +201,16 @@ export async function locateSong(env, url, { pick = 0, find = '', browser = true
   const d = driveLink(url);
   if (d?.kind === 'file') return { from: driveFileUrl(d.id), drive: d.id };
   if (d?.kind === 'folder') {
+    // a folder we already read: its index, at once (a big folder takes minutes to read again)
+    const src = env.DB ? await first(env, `SELECT id, files, state FROM ai_song_sources WHERE url LIKE ? ORDER BY files DESC LIMIT 1`, `%${d.id}%`).catch(() => null) : null;
+    if (src?.files) {
+      const words = norm(find).split(' ').filter((w) => w.length > 1);
+      const rows = await all(env, `SELECT name, folder, url FROM ai_song_files WHERE source_id = ? ORDER BY folder, name LIMIT 6000`, src.id);
+      const hits = words.length ? rows.map((r) => ({ r, n: words.filter((w) => norm(`${r.folder} ${r.name}`).includes(w)).length })).filter((x) => x.n).sort((a, b) => b.n - a.n).map((x) => x.r) : rows;
+      if (!hits.length) return { links: [], page: url, note: `בתיקייה (${src.files} שירים) לא נמצא שיר שמתאים ל"${find}". אפשר לחפש בשם אחר (find_song search)` };
+      return choose(hits.map((f) => ({ url: f.url, name: `${f.folder}${f.name}` })), pick, url, 'בתיקייה');
+    }
+    if (!browser) return { needs_index: true, indexing: src?.state === 'indexing', source: src?.id || null, page: url };
     const files = (await driveFolder(d.id, fetchImpl)).filter((f) => AUDIO_EXT.test(f.name) || !/\.\w{2,4}$/.test(f.name));
     return choose(files.map((f) => ({ url: driveFileUrl(f.id), name: `${f.folder}${f.name}` })), pick, url, 'בתיקייה');
   }
