@@ -6,7 +6,7 @@ import { describeAudio, readUrl, searchWeb, VOICES } from './gemini.js';
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
 import { addMaterial, getMaterial, keepAudio, listMaterials } from './files.js';
-import { underRoot, argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
+import { logIssue, underRoot, argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
 import { tzintukTime, readExtIni, writeExtIni } from './tzintuk.js';
@@ -630,7 +630,13 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
       if (name === 'describe_file') {
         const a = await audioOf(env, ctx, args.source);
         if (lengthOf(a) > 600) throw new Error('הקובץ ארוך מעשר דקות: אפשר לבדוק רק חלק ממנו');
-        const text = await describeAudio({ key: await geminiKey(env), cfg: await getConfig(env), wavBase64: base64(encodeWav(a.samples, a.rate)), request: args.request || '', fetchImpl });
+        let text;
+        try {
+          text = await describeAudio({ key: await geminiKey(env), cfg: await getConfig(env), wavBase64: base64(encodeWav(a.samples, a.rate)), request: args.request || '', fetchImpl });
+        } catch (e) {
+          await logIssue(env, { phone: phone || who, kind: 'describe', detail: `${args.source}: ${String(e?.message || e).slice(0, 200)}` });
+          throw e;
+        }
         return { seconds: Math.round(lengthOf(a)), text };
       }
       if (name === 'audio_job') {

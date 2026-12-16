@@ -384,20 +384,41 @@ export async function readUrl({ key, cfg, url, request = '', fetchImpl = fetch, 
 
 /** Where a phrase is said in a recording (Gemini listens): { start, end } in seconds, approximate. */
 /** What is said in a recording: a transcript, or an answer to `request` about it (a summary, who speaks …). */
+/**
+ * Writing down the caller's own recordings: Gemini's safety filter sometimes stops it for nothing (a word in
+ * Yiddish, "תאוות"…), and then it returns no text at all. Only what is clearly harmful is stopped here.
+ */
+const AUDIO_SAFETY = ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT'].map((category) => ({ category, threshold: 'BLOCK_ONLY_HIGH' }));
+
+/** Gemini gave no words about a recording (its filter, or nothing came back). The recording itself is fine. */
+export class NoTranscript extends AiError {
+  constructor(reason) { super(`Gemini לא כתב מה נאמר בהקלטה (${reason}). ההקלטה עצמה קיימת ותקינה`); this.reason = reason; }
+}
+
 export async function describeAudio({ key, cfg, wavBase64, request = '', fetchImpl = fetch }) {
   const ask = request ? `על ההקלטה: ${String(request).slice(0, 500)}` : 'כתוב מה נאמר בהקלטה, משפט בכל שורה עם הזמנים שלו בשניות, בצורה: [3.2-5.8] הטקסט. אחר כך שורה אחת: מי מדבר (ואם יש כמה דוברים, מי אומר מה), ואיך נשמעת ההקלטה (ברורה, רעש, מוזיקה, שקט בהתחלה או בסוף).';
-  const res = await fetchImpl(ENDPOINT + encodeURIComponent(cfg.model) + ':generateContent', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: wavBase64 } }, { text: `${ask}\nמה שלא ברור או קטוע סמן ב-"…" ואל תנחש. ענה בעברית.` }] }],
-      generationConfig: { temperature: 0 },
-    }),
-    signal: AbortSignal.timeout(60000),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new AiError(`Gemini ${res.status}: ${data?.error?.message || 'שגיאה'}`);
-  return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim() || 'לא הצלחתי לשמוע מה נאמר';
+  const once = async (text) => {
+    const res = await fetchImpl(ENDPOINT + encodeURIComponent(cfg.model) + ':generateContent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: wavBase64 } }, { text }] }],
+        generationConfig: { temperature: 0 },
+        safetySettings: AUDIO_SAFETY,
+      }),
+      signal: AbortSignal.timeout(60000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new AiError(`Gemini ${res.status}: ${data?.error?.message || 'שגיאה'}`);
+    const cand = data.candidates?.[0];
+    const out = (cand?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('').trim();
+    return { out, reason: data.promptFeedback?.blockReason || cand?.finishReason || 'אין תשובה' };
+  };
+  let r = await once(`${ask}\nמה שלא ברור או קטוע סמן ב-"…" ואל תנחש. ענה בעברית.`);
+  // stopped or empty: once more, asked plainly (the same recording usually passes then)
+  if (!r.out) r = await once('כתוב מה נאמר בהקלטה, מילה במילה. ענה בעברית.');
+  if (!r.out) throw new NoTranscript(r.reason);
+  return r.out;
 }
 
 export async function findPhrase({ key, cfg, wavBase64, phrase, fetchImpl = fetch }) {

@@ -5,7 +5,7 @@
 // to e-mail addresses and phones: mail from a linked address, or a call from a linked phone, works on that system.
 import { all, first, listOf, moveClients, nowSec, phoneOfEmail, run } from './data.js';
 import { base64, download, remove, upload, yemotToken } from './yemot.js';
-import { describeAudio, findPhrase, makeMusic, speak, VOICES } from './gemini.js';
+import { describeAudio, NoTranscript, findPhrase, makeMusic, speak, VOICES } from './gemini.js';
 import { geminiKey, getConfig } from './data.js';
 import { clean, compress, crossJoin, echo, encodeWav, fade, join, loudness, mixMusic, parseWav, pitchShift, reverb, seconds, splice, split, timeStretch, trim, trimSilence, voicePreset } from './wav.js';
 import { blockedBy, makeDraft, rulesOfSystem } from './drafts.js';
@@ -365,6 +365,15 @@ export async function runJob(env, ctx, params) {
 }
 
 /** A look into a system (list, check, play), for the activity log of the admin page; never fails the action. */
+/** A problem of the AI itself (a filter that stopped it, a failed transcript …): logged where the admin sees it. */
+export async function logIssue(env, { phone, kind, detail }) {
+  console.error('[ai-issue]', kind, detail);
+  try {
+    const ids = clientSystemIds((await first(env, `SELECT system_ids FROM ai_phones WHERE phone = ?`, phone || "")) || {});
+    await run(env, `INSERT INTO ai_sys_log (system_id, kind, detail, via, who, at) VALUES (?, 'aiissue', ?, 'phone', ?, ?)`, ids[0] || 0, `${kind}: ${detail}`.slice(0, 500), phone || '', nowSec());
+  } catch (e) { console.error('[ai-issue] log', e?.message || e); }
+}
+
 export const sysLog = (env, { system, kind, detail = '', via = '', who = '' }) => (system?.id
   ? run(env, `INSERT INTO ai_sys_log (system_id, kind, detail, via, who, at) VALUES (?, ?, ?, ?, ?, ?)`, system.id, kind, String(detail).slice(0, 300), via || '', who || '', nowSec()).catch(() => {})
   : Promise.resolve());
@@ -412,11 +421,21 @@ export const recentTakes = (env, phone, limit = 5) => all(env, `SELECT id, at, c
  * (it hears only what the caller says to it, never the take itself).
  */
 export async function transcribeTake(env, id, fetchImpl = fetch) {
-  const row = await first(env, `SELECT path FROM ai_takes WHERE id = ?`, id);
+  const row = await first(env, `SELECT path, phone FROM ai_takes WHERE id = ?`, id);
   if (!row) return null;
   const a = parseWav(new Uint8Array(await download(await yemotToken(env), `${row.path}.wav`, fetchImpl)));
-  const text = (await describeAudio({ key: await geminiKey(env), cfg: await getConfig(env), wavBase64: base64(encodeWav(a.samples, a.rate)), request: 'כתוב מה נאמר בהקלטה, ברצף ובלי זמנים (עד 400 תווים; אם ארוך יותר, ההתחלה ו"…"). אם אין בה דיבור, כתוב: אין דיבור.', fetchImpl })).slice(0, 500);
-  await run(env, `UPDATE ai_takes SET text = ? WHERE id = ?`, `${Math.round(seconds(a))} שנ׳: ${text}`, id);
+  const len = Math.round(seconds(a));
+  let text;
+  try {
+    text = (await describeAudio({ key: await geminiKey(env), cfg: await getConfig(env), wavBase64: base64(encodeWav(a.samples, a.rate)), request: 'כתוב מה נאמר בהקלטה, ברצף ובלי זמנים (עד 400 תווים; אם ארוך יותר, ההתחלה ו"…"). אם אין בה דיבור, כתוב: אין דיבור.', fetchImpl })).slice(0, 500);
+  } catch (e) {
+    // the recording is there and fine: the AI must not ask to record again because of this
+    const why = e instanceof NoTranscript ? e.reason : String(e?.message || e).slice(0, 120);
+    await run(env, `UPDATE ai_takes SET text = ? WHERE id = ?`, `${len} שנ׳: (לא תומלל, ${why}. ההקלטה קיימת ותקינה, אפשר להשמיע אותה ולעבוד איתה)`, id);
+    await logIssue(env, { phone: row.phone, kind: 'transcribe', detail: `הקלטה take:${id} (${len} שנ׳): התמלול נכשל, ${why}` });
+    return null;
+  }
+  await run(env, `UPDATE ai_takes SET text = ? WHERE id = ?`, `${len} שנ׳: ${text}`, id);
   return text;
 }
 

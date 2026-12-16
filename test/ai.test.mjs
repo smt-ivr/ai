@@ -2008,3 +2008,38 @@ test('listening reports from Yemot logs, and distribution lists by their number 
   assert.deepEqual(await addToTemplate('t', 10, '0506660000', '', f), { added: false, unblocked: true });
   assert.deepEqual(calls.at(-1)[1], { token: 't', templateId: '10', rowid: '8', blocked: '0' });
 });
+
+test('a transcript stopped by Gemini\'s filter: asked once more, and if still stopped the take is marked fine, not empty, and logged', async () => {
+  const { env } = await setup();
+  const { saveTake, transcribeTake } = await import('../src/files.js');
+  const { clientFiles } = await import('../src/ivr.js');
+  const { encodeWav } = await import('../src/wav.js');
+  env.YEMOT_TOKEN = 'own:pw';
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, rules, created_at, updated_at) VALUES ('ס', 's:pw', '', '', '{}', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, system_ids, created_at, updated_at) VALUES ('0501230000', 'x', '1', 1, 1)`).run();
+  const wav = encodeWav(new Float32Array(8000 * 3), 8000);
+  const answers = [];
+  const f = async (url, init) => {
+    if (String(url).includes('generativelanguage')) {
+      const body = JSON.parse(init.body);
+      assert.equal(body.safetySettings[0].threshold, 'BLOCK_ONLY_HIGH');
+      return new Response(JSON.stringify(answers.shift()));
+    }
+    return new Response(wav);
+  };
+  const blocked = { candidates: [{ finishReason: 'SAFETY', content: { parts: [] } }] };
+  // stopped, then passes when asked again
+  answers.push(blocked, { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'הקישו 1 ואחר כך 2' }] } }] });
+  const a = await saveTake(env, { phone: '0501230000', callId: 'c1', qName: 'q3', path: '/aiq/c1_3' });
+  assert.equal(await transcribeTake(env, a, f), 'הקישו 1 ואחר כך 2');
+  // stopped twice: kept as fine, logged
+  answers.push(blocked, blocked);
+  const b = await saveTake(env, { phone: '0501230000', callId: 'c1', qName: 'q5', path: '/aiq/c1_5' });
+  assert.equal(await transcribeTake(env, b, f), null);
+  const row = await env.DB.prepare(`SELECT text FROM ai_takes WHERE id = ?`).bind(b).first();
+  assert.match(row.text, /^3 שנ׳: \(לא תומלל, SAFETY\. ההקלטה קיימת ותקינה/);
+  const log = await env.DB.prepare(`SELECT * FROM ai_sys_log WHERE kind = 'aiissue'`).first();
+  assert.equal(log.system_id, 1); assert.match(log.detail, /transcribe: הקלטה take:\d+ \(3 שנ׳\): התמלול נכשל, SAFETY/);
+  const lines = (await clientFiles(env, '0501230000', { callId: 'c1' })).join('\n');
+  assert.match(lines, /אל תבקש להקליט אותה שוב/);
+});

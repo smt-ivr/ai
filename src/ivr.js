@@ -419,6 +419,7 @@ export async function clientFiles(env, phone, { callId = null, hasSystem = true 
   const takes = await recentTakes(env, phone, 5);
   if (takes.length) lines.push(`הקלטות וקבצים של הלקוח (מהחדש): ${takes.map((t) => `take:${t.id} (${String(t.call_id).startsWith('mail:') ? 'קובץ ששלח במייל' : t.call_id === callId ? 'הוקלט בשיחה הזו' : 'הוקלט בטלפון'}, ${hhmm(t.at)})${t.text ? ` נאמר בה: "${String(t.text).replace(/\s+/g, ' ')}"` : ''}`).join('; ')}.`);
   if (takes[0] && callId && takes[0].call_id === callId) lines.push(`ההקלטה האחרונה שהוקלטה בשיחה הזו היא take:${takes[0].id}. כשמדברים על "ההקלטה" או "מה שהקלטתי", זו היא.`);
+  if (takes.some((t) => /לא תומלל/.test(t.text || ''))) lines.push('הקלטה שכתוב לידה "לא תומלל" קיימת ותקינה: רק הכתיבה של מה שנאמר בה נכשלה. אל תבקש להקליט אותה שוב ואל תאמר שהיא ריקה. אפשר לנסות describe_file, להשמיע אותה למתקשר (play_file) ולעבוד איתה כרגיל.');
   if (takes.length) lines.push('חשוב: השמע שמצורף לשאלה הוא מה שהמתקשר אומר לך עכשיו (הוראות), ואינו ההקלטה. מה יש בהקלטה יודעים רק מ"נאמר בה" שלמעלה או מ-describe_file. לעולם אל תאמר שההקלטה ריקה, שגויה או שיש בה רק הוראות בלי לבדוק כך.');
   const mats = await all(env, `SELECT id, kind, name, origin, at FROM ai_library WHERE phone = ? ORDER BY id DESC LIMIT 15`, phone).catch(() => []);
   if (mats.length) lines.push(`החומרים השמורים של הלקוח (מהחדש; הכל בכלי list_materials): ${mats.map((m) => `lib:${m.id} "${m.name}" (${m.kind === 'text' ? 'טקסט' : 'שמע'}${m.origin === 'mail' ? ', נשלח במייל' : ''}, ${hhmm(m.at)})`).join(', ')}.`);
