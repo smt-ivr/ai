@@ -501,6 +501,7 @@ const TABS = [
   ['rules', 'הגבלות והנחיות', 'shield', 'הגדרות'],
   ['setup', 'חיבור והגדרות', 'sliders', 'הגדרות'],
   ['songs', 'שירים', 'down', 'כלים'],
+  ['jobs', 'עבודות ברקע', 'spark', 'כלים'],
   ['test', 'בדיקה מהדפדפן', 'spark', 'כלים'],
 ];
 
@@ -565,7 +566,7 @@ function showTab(tab, fromAddress) {
   window.scrollTo(0, 0);
   $('#main').innerHTML = '<div class="card"><div class="card-b"><div class="skel"></div><div class="skel" style="width:70%"></div></div></div>';
   if (!fromAddress) syncHash();
-  ({ home: viewHome, messages: viewMessages, reports: viewReports, tzintuk: viewTzintuk, phones: viewPhones, groups: viewGroups, rules: viewRules, test: viewTest, songs: viewSongs, systems: viewSystems, setup: viewSetup })[tab]().then(restoreScroll, fail);
+  ({ home: viewHome, messages: viewMessages, reports: viewReports, tzintuk: viewTzintuk, phones: viewPhones, groups: viewGroups, rules: viewRules, test: viewTest, songs: viewSongs, jobs: viewJobs, systems: viewSystems, setup: viewSetup })[tab]().then(restoreScroll, fail);
 }
 
 const phoneLabel = (phone, name) => '<span class="phone">' + esc(phone) + '</span>' + (name ? ' <span class="muted small">' + esc(name) + '</span>' : '');
@@ -957,6 +958,51 @@ async function drawSubs() {
 
 // ------------------------------------------------------------------ songs: sources, what was learned, every try
 const SRC_KIND = { drive_folder: ['תיקיית דרייב', 'ok'], drive_file: ['קובץ דרייב', 'ok'], site: ['אתר', ''] };
+const JOB_KIND = { audio_job: 'עריכת שמע', music: 'יצירת מוזיקה', song: 'הורדת שיר' };
+const JOB_RUNNER = { queue: 'תור (Queue)', after: 'אחרי התשובה (waitUntil)', inline: 'בתוך הבקשה' };
+const JOB_TOLD = { ring: 'צלצול שביקש', line: 'נאמר לו בשיחה', tzintuk: 'צינתוק', next: 'בשיחה הבאה' };
+const dur = (sec) => sec == null ? '' : sec < 60 ? Math.round(sec) + ' שנ׳' : sec < 3600 ? Math.floor(sec / 60) + ' דק׳ ' + Math.round(sec % 60) + ' שנ׳' : Math.floor(sec / 3600) + ' שע׳ ' + Math.floor((sec % 3600) / 60) + ' דק׳';
+async function viewJobs() {
+  const r = await api('bg');
+  const main = $('#main');
+  const stuck = (j) => j.status === 'running' && r.now - (j.started_at || j.at) > 20 * 60;
+  const run = r.jobs.filter((j) => j.status === 'running' && !stuck(j)), bad = r.jobs.filter((j) => j.status === 'error'), st = r.jobs.filter(stuck);
+  const day = r.jobs.filter((j) => j.at > r.now - 86400);
+  const chip = (j) => stuck(j) ? '<span class="chip danger">תקוע</span>' : j.status === 'running' ? '<span class="chip gold">רץ עכשיו</span>' : j.status === 'done' ? '<span class="chip ok">הסתיים</span>' : '<span class="chip danger">נכשל</span>';
+  const row = (j) => {
+    const took = j.ms != null ? j.ms / 1000 : j.done_at ? j.done_at - j.at : j.status === 'running' ? r.now - j.at : null;
+    const tech = [
+      ['מזהה', '#' + j.id], ['סוג', (JOB_KIND[j.kind] || j.kind || '') + ' (' + (j.kind || '') + ')'], ['איך רץ', JOB_RUNNER[j.runner] || j.runner || 'לא ידוע'],
+      ['ניסיונות', num(j.attempts || 0)], ['נוצר', fmtDate(j.at)], ['התחיל', fmtDate(j.started_at)], ['הסתיים', fmtDate(j.done_at)],
+      ['זמן עבודה', j.ms != null ? (j.ms / 1000).toFixed(1) + ' שנ׳' : ''], ['שיחה', j.call_id || ''], ['איך נמסר לו', JOB_TOLD[j.told_how] || (j.told ? 'נמסר' : j.status === 'running' ? '' : 'עוד לא')],
+    ].filter((x) => x[1]).map((x) => '<tr><th>' + x[0] + '</th><td dir="auto">' + esc(x[1]) + '</td></tr>').join('');
+    return '<div class="msg"><div class="msg-h">' + chip(j) + '<span class="chip">' + esc(JOB_KIND[j.kind] || j.kind || 'עבודה') + '</span>' +
+      (j.phone ? '<button class="link" data-phone="' + esc(j.phone) + '">' + phoneLabel(j.phone, j.who) + '</button>' : '') + '<span>' + fmtDate(j.at) + '</span>' + (took != null ? '<span class="chip">' + dur(took) + '</span>' : '') +
+      (j.attempts > 1 ? '<span class="chip gold">' + j.attempts + ' ניסיונות</span>' : '') + '</div>' +
+      (j.what ? '<div class="msg-q">' + esc(j.what) + '</div>' : '') +
+      (j.summary ? '<div class="msg-a' + (j.status === 'error' ? ' err' : '') + '">' + esc(j.summary) + '</div>' : '') +
+      (j.last_error && j.status !== 'done' && j.last_error !== j.summary ? '<div class="small" style="color:var(--danger)">תקלה אחרונה: ' + esc(j.last_error) + '</div>' : '') +
+      '<details style="margin-top:6px"><summary class="small muted" style="cursor:pointer">פרטים טכניים</summary><div class="table-wrap"><table class="small"><tbody>' + tech + '</tbody></table></div>' +
+      '<pre dir="ltr" style="white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:260px;overflow:auto;background:var(--soft,#f4f4f4);padding:8px;border-radius:8px">' + esc(JSON.stringify(j.payload, null, 2)) + '</pre></details>' +
+      '<div class="row" style="gap:6px;margin-top:6px">' + (j.status !== 'done' ? '<button class="btn ghost sm" data-jretry="' + j.id + '">' + ic('reset') + ' להריץ שוב</button>' : '') +
+      (j.status === 'running' ? '<button class="btn ghost sm" data-jstop="' + j.id + '">' + ic('x') + ' לעצור</button>' : '') + '</div></div>';
+  };
+  main.innerHTML = '<div class="note-box info">' + ic('info') + '<div>עבודות כבדות (עריכת שמע ארוכה, יצירת מוזיקה, הורדת שירים) רצות ברקע, והשיחה ממשיכה בינתיים. כשעבודה מסתיימת: אם הלקוח עוד בשיחה, ה-AI אומר לו; אם ניתק, הוא מקבל צינתוק (כשהוא ברשימה) או שומע בשיחה הבאה. ' + (r.queue ? 'העבודות רצות דרך התור (Queue), עד 15 דקות לעבודה, עם עד 3 ניסיונות.' : 'התור לא מחובר: העבודות רצות אחרי התשובה, עד 30 שניות.') + '</div></div>' +
+    '<div class="stats">' +
+    '<div class="stat"><div class="ico t-gold">' + ic('spark') + '</div><div><b>' + num(run.length) + '</b><span>רצות עכשיו</span></div></div>' +
+    '<div class="stat"><div class="ico t-accent">' + ic('today') + '</div><div><b>' + num(day.length) + '</b><span>ב-24 שעות</span></div></div>' +
+    '<div class="stat"><div class="ico t-danger">' + ic('alert') + '</div><div><b>' + num(bad.length) + '</b><span>נכשלו</span></div></div>' +
+    '<div class="stat"><div class="ico t-danger">' + ic('pause') + '</div><div><b>' + num(st.length) + '</b><span>תקועות</span></div></div></div>' +
+    '<div class="row" style="gap:8px;margin-bottom:10px"><button class="btn" id="jbRe">' + ic('reset') + ' רענון</button><span class="small muted">' + (run.length ? 'מתרענן לבד כל 10 שניות' : '') + '</span></div>' +
+    '<div class="card" id="jbList"><div class="card-h"><h3>' + ic('spark') + ' העבודות</h3></div>' +
+    (r.jobs.length ? r.jobs.map(row).join('') : '<div class="empty">' + ic('spark') + 'עוד לא רצו עבודות ברקע</div>') + '</div>';
+  $('#jbRe').onclick = () => viewJobs().catch(fail);
+  $$('[data-phone]', main).forEach((b) => { b.onclick = () => openPhone(b.dataset.phone); });
+  $$('[data-jretry]', main).forEach((b) => { b.onclick = async () => { if (!confirm('להריץ את העבודה שוב?')) return; b.disabled = true; try { await api('bg/' + b.dataset.jretry + '/retry', { method: 'POST' }); toast('נשלחה להרצה'); viewJobs().catch(fail); } catch (e) { fail(e); b.disabled = false; } }; });
+  $$('[data-jstop]', main).forEach((b) => { b.onclick = async () => { if (!confirm('לסמן את העבודה כעצורה? (הלקוח לא יקבל עליה הודעה)')) return; try { await api('bg/' + b.dataset.jstop + '/stop', { method: 'POST' }); toast('נעצרה'); viewJobs().catch(fail); } catch (e) { fail(e); } }; });
+  if (run.length) setTimeout(() => { if ($('#jbList') && !main.querySelector('details[open]')) viewJobs().catch(() => {}); }, 10000);
+}
+
 async function viewSongs() {
   const r = await api('songs');
   const main = $('#main');

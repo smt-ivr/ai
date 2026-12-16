@@ -2325,3 +2325,51 @@ test('deleting a file: only a file, only after confirmation, and a copy is kept 
   assert.equal(lib.origin, 'backup');
   assert.ok(y.files.has(`${lib.path}.wav`)); // the copy is in our own system
 });
+
+test('the background tab: every job with its technical details, tokens hidden; a failed job runs again', async () => {
+  const { env } = await setup();
+  const token = await loginToken(env);
+  const now = Math.floor(Date.now() / 1000);
+  const id = (await env.DB.prepare(`INSERT INTO ai_bg (phone, what, at, kind, payload, status, summary, attempts, last_error) VALUES ('0507776666', 'עריכה', ?, 'audio_job', ?, 'error', 'נכשל', 3, 'timeout')`)
+    .bind(now, JSON.stringify({ ctx: { system: { name: 'x', token: 'secret-token' } }, args: { folder: '3' } })).run()).meta.last_row_id;
+  const r = await admin(env, 'GET', 'bg', null, token);
+  const j = r.data.jobs.find((x) => x.id === id);
+  assert.equal(j.attempts, 3);
+  assert.equal(j.payload.ctx.system.token, '•••');
+  assert.equal(j.payload.args.folder, '3');
+  assert.ok(!JSON.stringify(r.data).includes('secret-token'));
+  assert.equal((await admin(env, 'POST', `bg/${id}/stop`, {}, token)).status, 200);
+  const sent = [];
+  env.JOBS = { send: async (m) => sent.push(m) };
+  assert.equal((await admin(env, 'POST', `bg/${id}/retry`, {}, token)).status, 200);
+  assert.deepEqual(sent, [{ id }]);
+  assert.equal((await env.DB.prepare(`SELECT status, runner FROM ai_bg WHERE id = ?`).bind(id).first()).status, 'running');
+  delete env.JOBS;
+});
+
+test('a song played as a stream (HLS) downloads as one file; a page with several files is "not downloaded yet", never done', async () => {
+  const S = await import('../src/songs.js');
+  assert.equal(S.playlistOf('https://cdn.example/vod/x.mp4/media_w2117600225_198.aac'), 'https://cdn.example/vod/x.mp4/chunklist_w2117600225.m3u8');
+  assert.ok(S.isPiece('https://cdn.example/vod/x.mp4/media_w2117600225_198.aac'));
+  assert.ok(!S.isPiece('https://songs.example/kidush.mp3'));
+  const web = async (url) => {
+    const u = String(url);
+    if (u.endsWith('/page')) return new Response('<html><audio src="https://cdn.example/vod/x.mp4/media_w5_1.aac"></audio><a href="https://cdn.example/vod/x.mp4/media_w5_2.aac">x</a></html>', { headers: { 'content-type': 'text/html' } });
+    if (u.endsWith('chunklist_w5.m3u8')) return new Response('#EXTM3U\n#EXTINF:10,\nmedia_w5_1.aac\n#EXTINF:10,\nmedia_w5_2.aac\n#EXT-X-ENDLIST\n');
+    if (u.includes('media_w5_')) return new Response(new Uint8Array([0xff, 0xf1, u.endsWith('1.aac') ? 1 : 2]), { headers: { 'content-type': 'audio/aac' } });
+    if (u.endsWith('/two')) return new Response('<a href="/a.mp3">a</a><a href="/b.mp3">b</a>', { headers: { 'content-type': 'text/html' } });
+    return new Response('', { status: 404 });
+  };
+  const at = await S.locateSong({}, 'https://site.example/page', { fetchImpl: web, browser: false });
+  assert.equal(at.from, 'https://cdn.example/vod/x.mp4/chunklist_w5.m3u8');
+  const got = await S.fetchSong({}, at.from, web);
+  assert.deepEqual([...got.bytes], [0xff, 0xf1, 1, 0xff, 0xf1, 2]);
+  assert.ok(S.isAudio(got));
+  // in the background: several files is not a download
+  const { env } = await setup();
+  const { startBackground } = await import('../src/jobs.js');
+  const id = await startBackground(env, { fetchImpl: web }, { kind: 'song', phone: '0507778888', what: 'הורדה', payload: { locate: true, url: 'https://site.example/two' } });
+  const row = await env.DB.prepare(`SELECT status, summary FROM ai_bg WHERE id = ?`).bind(id).first();
+  assert.equal(row.status, 'error');
+  assert.match(row.summary, /השיר עוד לא הורד/);
+});

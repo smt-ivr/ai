@@ -919,9 +919,11 @@ export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, pho
           const since = nowSec() - 900;
           const music = await all(env, `SELECT id, status FROM ai_media WHERE phone = ? AND at > ? ORDER BY id DESC LIMIT 3`, phone, since);
           const jobs = await all(env, `SELECT status, result FROM ai_jobs WHERE who = ? AND at > ? ORDER BY id DESC LIMIT 3`, phone, since);
-          if (music.length || jobs.length) {
+          const bg = await all(env, `SELECT status, summary FROM ai_bg WHERE phone = ? AND at > ? ORDER BY id DESC LIMIT 3`, phone, since);
+          if (music.length || jobs.length || bg.length) {
             return { already_done: true, music: music.map((m) => ({ id: m.id, status: m.status === 'ready' ? 'מוכן' : 'נכשל' })), jobs: jobs.map((j) => ({ status: j.status, result: String(j.result).slice(0, 160) })),
-              note: 'העבודה כבר הסתיימה, ולכן אין צורך בצינתוק: אמור זאת עכשיו והצע להשמיע (play_file). אל תבטיח צינתוק.' };
+              background: bg.map((b) => ({ status: b.status === 'done' ? 'הסתיים' : 'לא הצליח', result: String(b.summary || '').slice(0, 400) })),
+              note: 'העבודה כבר הסתיימה, ולכן לא יהיה צינתוק: אמור עכשיו בדיוק מה יצא (לפי result), גם אם לא הצליח. אל תבטיח צינתוק, ואל תאמר שהגדרת צינתוק.' };
           }
         }
         const r = await askToRing(env, { phone, what: args.what, callId, fetchImpl });

@@ -58,7 +58,46 @@ async function fetchCapped(url, fetchImpl) {
   const fname = /filename\*=UTF-8''([^;]+)/i.exec(cd)?.[1] || /filename="?([^";]+)"?/i.exec(cd)?.[1] || '';
   return { bytes, type: String(res.headers.get('content-type') || '').toLowerCase(), url: res.url || url, fname: fname ? decodeURIComponent(fname) : '' };
 }
-export const isAudio = (r) => /^audio\/|application\/octet-stream|video\/mp4|binary/.test(r.type) || (AUDIO_EXT.test(r.url) && !/html/.test(r.type));
+/** A song played as a stream (HLS): a playlist, or one of its small pieces. */
+export const HLS = /\.m3u8(\?|#|$)/i;
+export const isPiece = (u) => /\/(?:media_|chunk|seg|segment|fragment)[^/]*?[_-]\d+\.(aac|ts|m4s|mp3)(\?|#|$)/i.test(u) || /[_-]\d{2,}\.(ts|m4s)(\?|#|$)/i.test(u);
+/** The playlist of the pieces of a stream (Wowza: media_w123_45.aac -> chunklist_w123.m3u8), or null. */
+export function playlistOf(piece) {
+  const m = /^(.*\/)media_(w-?\d+)_\d+\.\w+(\?.*)?$/i.exec(piece);
+  return m ? `${m[1]}chunklist_${m[2]}.m3u8${m[3] || ''}` : null;
+}
+
+/** A whole stream (HLS) as one file: the playlist's pieces one after the other (AAC and MPEG-TS pieces join as they are). */
+export async function fetchStream(url, fetchImpl = fetch) {
+  const text = async (u) => { const r = await fetchImpl(u, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(30000) }); if (!r.ok) { const e = new Error(`האתר החזיר ${r.status}`); e.status = r.status; throw e; } return { t: await r.text(), u: r.url || u }; };
+  let { t, u } = await text(url);
+  if (!/#EXTM3U/.test(t)) throw new Error('הכתובת אינה רשימת השמעה של זרם');
+  if (/#EXT-X-STREAM-INF/.test(t)) { // a master playlist: the first quality
+    const v = t.split(/\r?\n/).find((l) => l.trim() && !l.startsWith('#'));
+    if (!v) throw new Error('ברשימת ההשמעה אין זרם');
+    ({ t, u } = await text(new URL(v.trim(), u).href));
+  }
+  if (/#EXT-X-KEY:(?![^\n]*METHOD=NONE)/.test(t)) throw new Error('השיר מוצפן באתר (זרם מוגן), ואי אפשר להוריד אותו');
+  if (!/#EXT-X-ENDLIST/.test(t)) throw new Error('זה שידור חי, לא שיר שלם');
+  const pieces = t.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => new URL(l, u).href);
+  if (!pieces.length) throw new Error('ברשימת ההשמעה אין קטעים');
+  if (pieces.length > 1500) throw new Error('השיר ארוך מדי');
+  const parts = []; let size = 0;
+  for (const p of pieces) {
+    const r = await fetchImpl(p, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(30000) });
+    if (!r.ok) throw new Error(`קטע מהשיר לא ירד (${r.status})`);
+    const b = new Uint8Array(await r.arrayBuffer());
+    size += b.length;
+    if (size > MAX_SONG) throw new Error(`השיר גדול מדי (עד ${MAX_SONG / 1048576}MB)`);
+    parts.push(b);
+  }
+  const bytes = new Uint8Array(size); let at = 0;
+  for (const b of parts) { bytes.set(b, at); at += b.length; }
+  const ts = /\.ts(\?|$)/i.test(pieces[0]);
+  return { bytes, type: ts ? 'video/mp2t' : 'audio/aac', url, fname: ts ? 'song.ts' : 'song.aac', pieces: pieces.length };
+}
+
+export const isAudio = (r) => /^audio\/|application\/octet-stream|video\/mp4|video\/mp2t|binary/.test(r.type) || (AUDIO_EXT.test(r.url) && !/html/.test(r.type));
 const blocked = (e) => [401, 403, 429, 503].includes(e?.status) || /challenge|cloudflare|captcha/i.test(String(e?.message || ''));
 
 /** The audio files a page links to or embeds, the likely ones first. */
@@ -68,6 +107,7 @@ export function audioLinks(html, base) {
   for (const m of html.matchAll(/<(?:audio|source)\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) add(m[1]);
   for (const m of html.matchAll(/\b(?:href|src|data-src|data-url|data-file|data-audio|content)\s*=\s*["']([^"']+)["']/gi)) if (AUDIO_EXT.test(m[1])) add(m[1]);
   for (const m of html.matchAll(/https?:\\?\/\\?\/[^"'\s<>]+?\.(?:mp3|m4a|ogg|wav)\b[^"'\s<>]*/gi)) add(m[0].replace(/\\\//g, '/'));
+  for (const m of html.matchAll(/https?:\\?\/\\?\/[^"'\s<>]+?\.m3u8\b[^"'\s<>]*/gi)) add(m[0].replace(/\\\//g, '/'));
   for (const m of html.matchAll(/https?:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^"'\s<>]*id=)[\w-]{10,}/gi)) add(m[0]);
   return [...found].sort((a, b) => (/\.mp3/i.test(b) ? 1 : 0) - (/\.mp3/i.test(a) ? 1 : 0)).slice(0, 25);
 }
@@ -103,7 +143,7 @@ async function withBrowser(env, fn) {
 export async function browsePage(env, url) {
   return withBrowser(env, async (page) => {
     const heard = new Set();
-    page.on('response', (r) => { const t = String(r.headers()['content-type'] || ''); if (/^audio\//.test(t) || AUDIO_EXT.test(r.url())) heard.add(r.url()); });
+    page.on('response', (r) => { const t = String(r.headers()['content-type'] || ''); if (/^audio\/|mpegurl/i.test(t) || AUDIO_EXT.test(r.url()) || HLS.test(r.url())) heard.add(r.url()); });
     await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 }).catch(() => {});
     // a play button may load the file only when pressed
     await page.evaluate(() => { const b = document.querySelector('audio, .play, [class*="play"], button[aria-label*="Play"], button[title*="נגן"]'); if (b && b.tagName !== 'AUDIO') b.click(); }).catch(() => {});
@@ -162,6 +202,15 @@ export async function locateSong(env, url, { pick = 0, find = '', browser = true
     const hits = words.length ? all_.filter((l) => words.some((w) => l.text.includes(w))) : [];
     return { links: (hits.length ? hits : all_).slice(0, 25), page: page.url, via, note: 'בדף הזה אין קובץ שמע. אלה הקישורים שבו: בחר דף של שיר או אלבום שמתאים לבקשה, והפעל download עם הכתובת שלו' };
   }
+  const lists = links.filter((l) => HLS.test(l));
+  const pieces = links.filter(isPiece);
+  if (lists.length || pieces.length) {
+    const list = lists[0] || pieces.map(playlistOf).find(Boolean);
+    if (!list) throw new Error('האתר משמיע את השיר כזרם בחלקים קטנים, ולא נמצאה רשימת ההשמעה שלו, ולכן אי אפשר להוריד אותו כקובץ');
+    const rest = links.filter((l) => !HLS.test(l) && !isPiece(l));
+    if (!rest.length) return { from: list, stream: true, via, note: 'השיר מושמע באתר כזרם: הוא יורד בחלקים ומחובר לקובץ אחד' };
+    links = [list, ...rest];
+  }
   const r = choose(links.map((l) => ({ url: l, name: decodeURIComponent(l.split('/').pop().split('?')[0]).slice(0, 80) })), pick, page.url, 'בדף');
   return { ...r, via };
 }
@@ -181,6 +230,7 @@ export async function fetchSong(env, from, fetchImpl = fetch) {
     if (/html/.test(r.type)) throw new Error('דרייב לא נתן להוריד את הקובץ (אולי הוא פרטי, או שעברה מכסת ההורדות שלו היום)');
     return { ...r, url: r.fname ? `${from}#${r.fname}` : from };
   }
+  if (HLS.test(from)) return fetchStream(from, fetchImpl);
   try { return await fetchCapped(from, fetchImpl); }
   catch (e) { if (blocked(e) && env.BROWSER) return browserFile(env, from); throw e; }
 }

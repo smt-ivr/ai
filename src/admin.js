@@ -796,6 +796,20 @@ const ROUTES = [
   ['PUT', /^systems\/(\d+)$/, async (env, req, url, m, ctx) => json(await saveSystem(env, +m[1], await body(req), ctx.fetchImpl))],
   ['DELETE', /^systems\/(\d+)$/, async (env, req, url, m) => { await run(env, `DELETE FROM ai_systems WHERE id = ?`, +m[1]); return json({ ok: true }); }],
   // ---- messages to the admin (requests, missing abilities, faults)
+  // background work: what runs now, what ended, and the technical details of each
+  ['GET', /^bg$/, async (env) => {
+    const { safePayload } = await import('./jobs.js');
+    const rows = await all(env, `SELECT b.*, p.name AS who FROM ai_bg b LEFT JOIN ai_phones p ON p.phone = b.phone ORDER BY b.id DESC LIMIT 200`);
+    return json({ now: nowSec(), queue: !!env.JOBS?.send, jobs: rows.map((r) => ({ ...r, payload: safePayload(r.payload) })) });
+  }],
+  ['POST', /^bg\/(\d+)\/retry$/, async (env, req, url, m, ctx) => {
+    const { retryBackground } = await import('./jobs.js');
+    try { await retryBackground(env, +m[1], { fetchImpl: ctx.fetchImpl, ...(ctx.ctx?.waitUntil ? { waitUntil: (w) => ctx.ctx.waitUntil(w) } : {}) }); return json({ ok: true }); } catch (e) { throw new HttpError(400, String(e?.message || e)); }
+  }],
+  ['POST', /^bg\/(\d+)\/stop$/, async (env, req, url, m) => {
+    await run(env, `UPDATE ai_bg SET status = 'error', summary = 'הופסק בידי המנהל', done_at = ?, told = 1 WHERE id = ? AND status = 'running'`, nowSec(), +m[1]);
+    return json({ ok: true });
+  }],
   // songs: sources (Drive, sites), the index of the Drive files, what was learned, and every try
   ['GET', /^songs$/, async (env) => {
     const S = await import('./songs.js');
