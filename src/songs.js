@@ -353,12 +353,43 @@ export async function indexSource(env, id, fetchImpl = fetch) {
 
 const norm = (s) => String(s || '').toLowerCase().replace(/["'׳״`´\-_.,()]/g, ' ').replace(/\s+/g, ' ').trim();
 /** Songs in the sources whose name has the words asked (most words first). */
-export async function findInSources(env, query, limit = 12) {
-  const words = norm(query).split(' ').filter((w) => w.length > 1).slice(0, 6);
+export async function findInSources(env, query, limit = 12, { source = null } = {}) {
+  const words = [...new Set(norm(query).split(' ').filter((w) => w.length > 1))].slice(0, 6);
   if (!words.length) return [];
-  const rows = await all(env, `SELECT f.name, f.folder, f.url, s.name AS source FROM ai_song_files f JOIN ai_song_sources s ON s.id = f.source_id WHERE ${words.map(() => `(f.name || ' ' || f.folder) LIKE ?`).join(' OR ')} LIMIT 300`, ...words.map((w) => `%${w}%`));
-  const score = (r) => words.filter((w) => norm(`${r.name} ${r.folder}`).includes(w)).length;
-  return rows.map((r) => ({ ...r, score: score(r) })).sort((a, b) => b.score - a.score).slice(0, limit).map(({ score, ...r }) => r);
+  const hay = `(f.folder || ' ' || f.name)`;
+  const score = words.map(() => `(CASE WHEN ${hay} LIKE ? THEN 1 ELSE 0 END)`).join(' + ');
+  const rows = await all(env, `SELECT f.name, f.folder, f.url, s.name AS source, (${score}) AS score FROM ai_song_files f JOIN ai_song_sources s ON s.id = f.source_id
+    WHERE (${words.map(() => `${hay} LIKE ?`).join(' OR ')}) ${source ? 'AND s.id = ?' : ''} ORDER BY score DESC, f.folder, f.name LIMIT 400`,
+  ...words.map((w) => `%${w}%`), ...words.map((w) => `%${w}%`), ...(source ? [source] : []));
+  if (!rows.length) return [];
+  const best = rows[0].score;
+  const top = rows.filter((r) => r.score === best);
+  // many hits in one folder with the words in its name: an album
+  const byFolder = new Map();
+  for (const r of top) byFolder.set(r.folder, (byFolder.get(r.folder) || 0) + 1);
+  const albums = [...byFolder].filter(([f, n]) => n > 2 && words.filter((w) => norm(f).includes(w)).length >= Math.min(2, words.length)).map(([f]) => f);
+  if (albums.length) {
+    return albums.slice(0, 3).map((folder) => {
+      const songs = top.filter((r) => r.folder === folder).sort((a, b) => a.name.localeCompare(b.name, 'he', { numeric: true }));
+      return { album: folder.replace(/\/$/, ''), source: songs[0].source, songs: songs.slice(0, 30).map((r, n) => ({ n: n + 1, name: r.name, url: r.url })) };
+    });
+  }
+  return [...top, ...rows.filter((r) => r.score < best)].slice(0, limit).map(({ score, ...r }) => r);
+}
+
+/** What a folder holds, by its sub-folders (albums), newest names last as in Drive; for "what is there?". */
+export async function browseSource(env, sourceId, path = '') {
+  const p = String(path || '').replace(/^\/+/, '');
+  const rows = await all(env, `SELECT folder, COUNT(*) AS n FROM ai_song_files WHERE source_id = ? AND folder LIKE ? GROUP BY folder ORDER BY folder LIMIT 3000`, sourceId, `${p}%`);
+  const next = new Map();
+  for (const r of rows) {
+    const rest = r.folder.slice(p.length).split('/').filter(Boolean);
+    const key = rest[0] || '';
+    next.set(key, (next.get(key) || 0) + r.n);
+  }
+  const loose = next.get('') || 0;
+  next.delete('');
+  return { path: p || '/', folders: [...next].map(([name, songs]) => ({ name, songs })).slice(0, 80), songs_here: loose };
 }
 
 /** Writes down a search or a download, and counts it to the source of that site. */

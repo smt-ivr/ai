@@ -741,7 +741,7 @@ export const CALL_NOTE = [
 
 const CALL_DECLARATIONS = [
   { name: 'read_url', description: 'קריאת דף אינטרנט ציבורי (בלי כניסה עם סיסמה) וסיכום מה כתוב בו לפי הבקשה.', parameters: { type: 'OBJECT', properties: { url: { type: 'STRING', description: 'כתובת האתר, למשל ynet.co.il או כתובת מלאה' }, request: { type: 'STRING', description: 'מה לחפש או לסכם בדף' } }, required: ['url'] } },
-  { name: 'find_song', description: 'חיפוש שירים ומוזיקה והורדה שלהם לחומרים של הלקוח (למשל למוזיקת רקע להודעה). action=search עם query: מחפש ברשת, ומחזיר גם אפשרויות מהתיקיות שלנו (תיקיות דרייב שנשמרו) כשיש בהן משהו מתאים, וגם מה למדנו על כל אתר. התיקיות הן אפשרות נוספת, לא מקור קבוע ולא עדיפות. action=add_source: שמירת קישור דרייב או אתר כאפשרות נוספת לחיפוש (רק כשהלקוח ביקש לשמור אותו). action=download עם url (דף או קובץ): מוריד את קובץ השמע ושומר אותו בחומרים (lib:<מספר>), ואז אפשר להשתמש בו כמקור או כמוזיקת רקע ב-audio_job. חיפוש והורדה של שירים לעבודה על המערכת הם חלק מהעבודה, גם כשהשיחה מוגבלת לנושא. תמיד העדף קובץ שמע. סרטון (קליפ) מותר רק כשאין את השיר כשמע, ורק קטן (עד 30MB): ממנו נשמר רק השמע. אמור ללקוח כשהשיר נלקח מסרטון.', parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['search', 'download', 'add_source'] }, query: { type: 'STRING', description: 'בחיפוש: שם השיר, הזמר או האלבום, וסגנון' }, url: { type: 'STRING', description: 'בהורדה: כתובת הדף, הקובץ או קישור דרייב (קובץ או תיקייה). ב-add_source: קישור דרייב או אתר שכדאי לחפש בו' }, note: { type: 'STRING', description: 'ב-add_source: מה יש שם (לא חובה)' }, web: { type: 'BOOLEAN', description: 'בחיפוש: false = רק בתיקיות שלנו' }, pick: { type: 'INTEGER', description: 'בהורדה, כשבדף יש כמה קבצים: מספר הקובץ מהרשימה' }, name: { type: 'STRING', description: 'בהורדה: שם לשמירה בחומרים' } }, required: ['action'] } },
+  { name: 'find_song', description: 'חיפוש שירים ומוזיקה והורדה שלהם לחומרים של הלקוח (למשל למוזיקת רקע להודעה). action=search עם query: מחפש ברשת, ומחזיר גם אפשרויות מהתיקיות שלנו (תיקיות דרייב שנשמרו) כשיש בהן משהו מתאים, וגם מה למדנו על כל אתר. התיקיות הן אפשרות נוספת, לא מקור קבוע ולא עדיפות. עם folder_source: רק בתיקייה הזו (לפי השם שלה ב-our_folders). אלבום שנמצא חוזר עם כל השירים שלו לפי הסדר (songs, n=1 הוא הראשון), ואז download עם ה-url של השיר. action=browse עם folder_source (ו-path לתת-תיקייה): מה יש בתיקייה, לפי תת-תיקיות ואלבומים, כשהלקוח שואל "מה יש שם" או "מה חדש". action=refresh עם folder_source: קריאה מחדש של התיקייה ברקע (כשהלקוח אומר שמשהו חדש עלה אליה). action=add_source: שמירת קישור דרייב או אתר כאפשרות נוספת לחיפוש (רק כשהלקוח ביקש לשמור אותו). action=download עם url (דף או קובץ): מוריד את קובץ השמע ושומר אותו בחומרים (lib:<מספר>), ואז אפשר להשתמש בו כמקור או כמוזיקת רקע ב-audio_job. חיפוש והורדה של שירים לעבודה על המערכת הם חלק מהעבודה, גם כשהשיחה מוגבלת לנושא. תמיד העדף קובץ שמע. סרטון (קליפ) מותר רק כשאין את השיר כשמע, ורק קטן (עד 30MB): ממנו נשמר רק השמע. אמור ללקוח כשהשיר נלקח מסרטון.', parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['search', 'download', 'browse', 'refresh', 'add_source'] }, folder_source: { type: 'STRING', description: 'שם התיקייה שלנו (מ-our_folders), כשהלקוח מדבר על תיקייה מסוימת' }, path: { type: 'STRING', description: 'ב-browse: תת-תיקייה, למשל 03 כסלו' }, query: { type: 'STRING', description: 'בחיפוש: שם השיר, הזמר או האלבום, וסגנון' }, url: { type: 'STRING', description: 'בהורדה: כתובת הדף, הקובץ או קישור דרייב (קובץ או תיקייה). ב-add_source: קישור דרייב או אתר שכדאי לחפש בו' }, note: { type: 'STRING', description: 'ב-add_source: מה יש שם (לא חובה)' }, web: { type: 'BOOLEAN', description: 'בחיפוש: false = רק בתיקיות שלנו' }, pick: { type: 'INTEGER', description: 'בהורדה, כשבדף יש כמה קבצים: מספר הקובץ מהרשימה' }, name: { type: 'STRING', description: 'בהורדה: שם לשמירה בחומרים' } }, required: ['action'] } },
   { name: 'web_search', description: 'חיפוש מידע עדכני ברשת (Google). מחזיר את העובדות שנמצאו.', parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: 'מה לחפש, כולל מקום ותאריך כשצריך' } }, required: ['query'] } },
   { name: 'end_call', description: 'ניתוק השיחה אחרי התשובה הנוכחית (שתכלול משפט פרידה).', parameters: { type: 'OBJECT', properties: {} } },
   { name: 'new_conversation', description: 'התחלת שיחה חדשה מההתחלה אחרי התשובה הנוכחית.', parameters: { type: 'OBJECT', properties: {} } },
@@ -959,6 +959,24 @@ export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, pho
         if (!canDownload) throw new Error('אין לך הרשאה לחפש ולהוריד שירים מהרשת. אפשר לבקש מהמנהל (report_to_admin)');
         const S = await import('./songs.js');
         const bgCtx = ctx && { waitUntil: (x) => ctx.waitUntil(x), fetchImpl };
+        const srcOf = async () => {
+          const all_ = await all(env, `SELECT id, name, url, files, state FROM ai_song_sources ORDER BY id`);
+          const n = String(args.folder_source || '').trim();
+          const hit = all_.find((x) => x.name === n) || all_.find((x) => n && (x.name.includes(n) || n.includes(x.name)));
+          if (!hit) throw new Error(`לא מצאתי תיקייה בשם הזה. התיקיות: ${all_.map((x) => x.name).join(', ') || 'אין'}`);
+          return hit;
+        };
+        if (args.action === 'browse') {
+          const src = await srcOf();
+          return { folder: src.name, songs: src.files, ...(src.state === 'indexing' ? { note2: 'התיקייה נקראת עכשיו מחדש' } : {}), ...(await S.browseSource(env, src.id, args.path)), note: 'אמור בקצרה מה יש (שמות התיקיות או האלבומים). לתוך תת-תיקייה: browse עם path' };
+        }
+        if (args.action === 'refresh') {
+          const src = await srcOf();
+          if (src.state === 'indexing') return { already: true, note: 'התיקייה כבר נקראת עכשיו ברקע' };
+          const r = await S.indexLater(env, src.id, fetchImpl, bgCtx || { fetchImpl });
+          if (r.indexed?.error) return { refreshed: false, error: r.indexed.error };
+          return { refreshing: true, note: 'התיקייה נקראת מחדש ברקע (תיקייה גדולה לוקחת כמה דקות). אמור לו שאפשר לבקש שוב בעוד רגע' };
+        }
         if (args.action === 'add_source') {
           const r = await S.addSource(env, { url: args.url, name: args.name, note: args.note, by: phone || who }, fetchImpl, bgCtx || { fetchImpl });
           return { added: !r.indexed?.error, ...r, note: r.indexed?.error ? `התיקייה לא נקראה: ${r.indexed.error}` : r.indexing ? 'התיקייה נשמרה, והשירים שבה נקראים עכשיו ברקע (תיקייה גדולה לוקחת כמה דקות). אחר כך אפשר לחפש בהם לפי שם' : r.indexed?.files ? `נוספו ${r.indexed.files} שירים, ואפשר לחפש בהם לפי שם` : 'המקור נשמר. בחיפושים הבאים הוא ייבדק קודם' };
@@ -984,9 +1002,10 @@ export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, pho
           return { downloading: true, from: at.from, site: S.siteOf(at.from), ...(await ringNote(phone)) };
         }
         const q = String(args.query ?? '').slice(0, 300);
-        const [mine, hints] = await Promise.all([S.findInSources(env, q), S.songHints(env)]);
+        const only = args.folder_source ? await srcOf() : null;
+        const [mine, hints] = await Promise.all([S.findInSources(env, q, 12, { source: only?.id }), S.songHints(env)]);
         let web = null;
-        if (args.web !== false) { web = await searchSongs({ key, cfg, query: q, fetchImpl }).catch((e) => ({ text: `החיפוש ברשת נכשל: ${e?.message || e}`, pages: [], tokens: 0 })); state.tokens += web.tokens; }
+        if (args.web !== false && !only) { web = await searchSongs({ key, cfg, query: q, fetchImpl }).catch((e) => ({ text: `החיפוש ברשת נכשל: ${e?.message || e}`, pages: [], tokens: 0 })); state.tokens += web.tokens; }
         await S.logSong(env, { phone, action: 'search', query: q, ok: !!(mine.length || web?.pages?.length), detail: `${mine.length} במקורות, ${web?.pages?.length || 0} ברשת` });
         return {
           ...(web ? { web_found: web.text, web_pages: web.pages } : {}), option_from_our_folders: mine,

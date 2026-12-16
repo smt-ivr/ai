@@ -2434,3 +2434,20 @@ test('songs: audio first; a small video is taken (its sound only), a big one is 
   const big = new Uint8Array(S.MAX_VIDEO + 10); big.set(mp4);
   await assert.rejects(downloadWebAudio(env, { phone: '0501234000', from: 'https://x/film.mp4', got: { bytes: big, type: 'video/mp4', url: 'https://x/film.mp4' }, fetchImpl: y.fetchImpl }), /סרטון גדול מדי/);
 });
+
+test('songs in our folders: an album is found by its folder name with its songs in order; a folder is browsed by its sub-folders', async () => {
+  const { env } = await setup();
+  const S = await import('../src/songs.js');
+  const src = (await env.DB.prepare(`INSERT INTO ai_song_sources (url, kind, name, at) VALUES ('https://drive.google.com/drive/folders/1New0000000', 'drive_folder', 'אלבומים חדשים', 1)`).run()).meta.last_row_id;
+  const big = (await env.DB.prepare(`INSERT INTO ai_song_sources (url, kind, name, at) VALUES ('https://drive.google.com/drive/folders/1Big0000000', 'drive_folder', 'מאגר', 1)`).run()).meta.last_row_id;
+  const add = (sid, folder, name) => env.DB.prepare(`INSERT INTO ai_song_files (source_id, name, folder, url, at) VALUES (?, ?, ?, ?, 1)`).bind(sid, name, folder, `https://drive.google.com/file/d/${Math.random().toString(36).slice(2)}xxxxxx/view`).run();
+  for (let i = 0; i < 400; i++) await add(big, `שונות/${i}/`, `שיר ${i} - דודי.mp3`); // many weak hits
+  for (const n of ['02 אדון עולם.mp3', '01 קול דודי.mp3', '03 היום תאמצינו.mp3']) await add(src, '03 כסלו/דודי קאליש - קול דודי/', n);
+  await add(src, '04 טבת/אברהם פריד - תשפז/', '01 שיר.mp3');
+  const r = await S.findInSources(env, 'קול דודי דודי קאליש');
+  assert.equal(r[0].album, '03 כסלו/דודי קאליש - קול דודי');
+  assert.equal(r[0].songs[0].name, '01 קול דודי.mp3');
+  const b = await S.browseSource(env, src);
+  assert.deepEqual(b.folders.map((f) => f.name), ['03 כסלו', '04 טבת']);
+  assert.deepEqual((await S.browseSource(env, src, '03 כסלו/')).folders.map((f) => f.name), ['דודי קאליש - קול דודי']);
+});
