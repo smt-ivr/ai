@@ -2098,5 +2098,17 @@ test('admin page: continue an ended conversation as the client, saved in the sam
   assert.equal((await admin(env, 'POST', 'conversations/continue', { k, question: 'x' }, null, f)).status, 401);
   const v = await admin(env, 'GET', 'version', null, token);
   assert.equal(v.status, 200);
-  assert.ok('deployed_at' in v.data && 'commit' in v.data);
+  assert.ok('deployed_at' in v.data && 'number' in v.data);
+});
+
+test('version numbers: each deploy gets the next number, the same deploy keeps its number', async () => {
+  const { env } = await setup();
+  const token = await loginToken(env);
+  env.CF_VERSION_METADATA = { id: 'v-a', timestamp: '2026-12-16T10:00:00Z' };
+  const a = (await admin(env, 'GET', 'version', null, token)).data.number;
+  assert.equal((await admin(env, 'GET', 'version', null, token)).data.number, a);
+  env.CF_VERSION_METADATA = { id: 'v-b', timestamp: '2026-12-16T11:00:00Z' };
+  const b = await admin(env, 'GET', 'version', null, token);
+  assert.equal(b.data.number, a + 1);
+  assert.deepEqual(b.data.history.map((h) => h.n), [a + 1, a]);
 });

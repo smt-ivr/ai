@@ -63,9 +63,9 @@ main{max-width:1180px;margin:0 auto;padding:18px 16px 60px}
 .side .brand{margin:0 6px 12px;font-size:16.5px}
 .side-g{font-size:11.5px;font-weight:700;color:var(--muted);letter-spacing:.3px;padding:12px 12px 4px}
 .ver{display:inline-flex;align-items:center;gap:6px;margin-inline-start:10px;padding:5px 11px;border-radius:999px;border:1px solid var(--line, #ddd);background:var(--panel-2);color:var(--ink-2);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
-.ver svg{width:14px;height:14px}.ver code{font-size:12px;opacity:.75}
+.ver svg{width:14px;height:14px}.ver b{font-weight:800}
 .ver.fresh{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
-@media (max-width:640px){.ver code{display:none}.ver{font-size:12px;padding:4px 8px}}
+@media (max-width:640px){.ver span{display:none}.ver{font-size:12px;padding:4px 8px}}
 .side-b{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;padding:9px 12px;border-radius:10px;color:var(--ink-2);cursor:pointer;font-weight:550;font-size:14.5px;text-align:start}
 .side-b:hover{background:var(--panel-2);color:var(--ink)}
 .side-b.on{background:var(--accent-soft);color:var(--accent);font-weight:700}
@@ -713,11 +713,12 @@ async function showVersion() {
     const v = await api('version');
     const fresh = v.deployed_at && Date.now() - v.deployed_at < 3600000;
     b.className = 'ver' + (fresh ? ' fresh' : '');
-    b.innerHTML = ic('spark') + '<span>פורסם ' + (v.deployed_at ? when(v.deployed_at) + ' · ' + ago(v.deployed_at) : 'לא ידוע') + '</span>' + (v.commit ? '<code>' + esc(v.commit) + '</code>' : '');
-    b.onclick = () => dialog('הגרסה שרצה עכשיו', '<div class="kv"><div><b>פורסמה באתר:</b> ' + when(v.deployed_at) + (v.deployed_at ? ' (' + ago(v.deployed_at) + ')' : '') + '</div>' +
-      '<div><b>השינוי האחרון:</b> ' + (v.message ? esc(v.message) : 'לא ידוע') + '</div>' +
-      '<div><b>נכתב בקוד:</b> ' + when(v.committed_at) + '</div>' +
-      '<div><b>מספר גרסה:</b> <code>' + esc(v.commit || '-') + '</code>' + (v.version_id ? ' <span class="muted small" dir="ltr">' + esc(v.version_id.slice(0, 8)) + '</span>' : '') + '</div></div>');
+    b.innerHTML = ic('spark') + '<b>גרסה ' + (v.number || '?') + '</b><span>· פורסמה ' + (v.deployed_at ? when(v.deployed_at) + ' · ' + ago(v.deployed_at) : 'לא ידוע') + '</span>';
+    b.onclick = () => dialog('גרסה ' + (v.number || '?'), '<div class="kv"><div><b>מספר גרסה:</b> ' + (v.number || '?') + '</div>' +
+      '<div><b>פורסמה באתר:</b> ' + when(v.deployed_at) + (v.deployed_at ? ' (' + ago(v.deployed_at) + ')' : '') + '</div>' +
+      '<div><b>מה השתנה:</b> ' + (v.message ? esc(v.message) : 'לא ידוע') + '</div></div>' +
+      ((v.history || []).length > 1 ? '<h4 style="margin:14px 0 6px">גרסאות קודמות</h4>' + v.history.map((h) => '<div class="msg"><div class="msg-h"><b>גרסה ' + h.n + '</b><span class="muted small">' + when(h.deployed_at) + '</span></div>' +
+        (h.message ? '<div class="msg-q">' + esc(h.message) + '</div>' : '') + '</div>').join('') : ''));
   } catch (e) { b.textContent = 'גרסה לא ידועה'; }
 }
 

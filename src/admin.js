@@ -600,11 +600,19 @@ const ROUTES = [
     catch (e) { if (e instanceof YemotError) throw new HttpError(404, `הקובץ כבר לא נמצא במערכת (${e.message})`); throw e; }
   }],
   // who is on the AI line right now (Yemot's live calls of the AI line's own system, only inside the AI extension)
-  // which version is live: the commit stamped on deploy, and when Cloudflare received it
+  // which version is live: a running number per deploy (kept in D1), the commit stamped on deploy, and when it went out
   ['GET', /^version$/, async (env) => {
     const meta = env.CF_VERSION_METADATA || {};
     const deployed = meta.timestamp ? Date.parse(meta.timestamp) : BUILD.builtAt;
-    return json({ commit: BUILD.commit || '', message: BUILD.message || '', committed_at: BUILD.committedAt || null, deployed_at: deployed || null, version_id: meta.id || '' });
+    await run(env, `CREATE TABLE IF NOT EXISTS ai_versions (version_id TEXT PRIMARY KEY, n INTEGER NOT NULL, commit_id TEXT, message TEXT, deployed_at INTEGER)`);
+    if (meta.id) {
+      // the first look after a deploy gives it the next number (the first one: the number of commits so far)
+      await run(env, `INSERT OR IGNORE INTO ai_versions (version_id, n, commit_id, message, deployed_at) SELECT ?, COALESCE(MAX(n) + 1, ?), ?, ?, ? FROM ai_versions`,
+        meta.id, BUILD.count || 1, BUILD.commit || '', BUILD.message || '', deployed || null);
+    }
+    const list = await all(env, `SELECT n, commit_id, message, deployed_at FROM ai_versions ORDER BY n DESC LIMIT 15`);
+    const cur = meta.id ? await first(env, `SELECT n FROM ai_versions WHERE version_id = ?`, meta.id) : null;
+    return json({ number: cur?.n ?? BUILD.count ?? null, commit: BUILD.commit || '', message: BUILD.message || '', committed_at: BUILD.committedAt || null, deployed_at: deployed || null, history: list });
   }],
   ['GET', /^live$/, async (env, req, url, m, ctx) => json(await liveCalls(env, ctx.fetchImpl))],
   ['POST', /^phones\/([^/]+)\/reset$/, async (env, req, url, m) => {

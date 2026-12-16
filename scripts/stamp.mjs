@@ -9,6 +9,7 @@ try {
     commit: (git('rev-parse HEAD') || process.env.WORKERS_CI_COMMIT_SHA || '').slice(0, 7),
     message: git('log -1 --format=%s') || process.env.WORKERS_CI_COMMIT_MESSAGE || '',
     committedAt: Number(git('log -1 --format=%ct')) * 1000 || null,
+    count: Number(git('rev-list --count HEAD')) || null,
     builtAt: Date.now(),
   };
   writeFileSync(new URL('../src/build-info.js', import.meta.url), `// Written by scripts/stamp.mjs on deploy. The copy in git is a placeholder.\nexport const BUILD = ${JSON.stringify(info)};\n`);
