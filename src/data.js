@@ -193,7 +193,7 @@ export function init(env) {
       .then(() => Promise.all([
         'ai_messages ADD COLUMN rec TEXT', 'ai_messages ADD COLUMN speaker TEXT',
         'ai_phones ADD COLUMN group_id INTEGER', 'ai_phones ADD COLUMN music_per_day INTEGER', 'ai_calls ADD COLUMN take INTEGER', 'ai_calls ADD COLUMN copies INTEGER', 'ai_notify ADD COLUMN reg TEXT', 'ai_notify ADD COLUMN reg_at INTEGER', 'ai_systems ADD COLUMN rules TEXT', 'ai_clients ADD COLUMN system_ids TEXT', 'ai_phones ADD COLUMN topics TEXT', 'ai_groups ADD COLUMN topics TEXT', 'ai_clients ADD COLUMN instructions TEXT', 'ai_clients ADD COLUMN instr_mode TEXT', 'ai_clients ADD COLUMN topics TEXT', 'ai_clients ADD COLUMN say_remaining INTEGER', 'ai_clients ADD COLUMN allow_service INTEGER', 'ai_phones ADD COLUMN say_remaining INTEGER', 'ai_phones ADD COLUMN allow_service INTEGER', 'ai_phones ADD COLUMN system_ids TEXT', 'ai_phones ADD COLUMN emails TEXT', 'ai_messages ADD COLUMN conv TEXT', 'ai_messages ADD COLUMN hidden INTEGER',
-        'ai_reports ADD COLUMN answer TEXT', 'ai_reports ADD COLUMN answer_at INTEGER', 'ai_reports ADD COLUMN answer_by TEXT', 'ai_reports ADD COLUMN told INTEGER', 'ai_notify ADD COLUMN told_via TEXT', 'ai_messages ADD COLUMN cut INTEGER', 'ai_phones ADD COLUMN offer_cut INTEGER', 'ai_phones ADD COLUMN can_forms INTEGER', 'ai_takes ADD COLUMN text TEXT', 'ai_groups ADD COLUMN offer_cut INTEGER', 'ai_calls ADD COLUMN busy INTEGER', 'ai_calls ADD COLUMN busy_at INTEGER',
+        'ai_reports ADD COLUMN answer TEXT', 'ai_reports ADD COLUMN answer_at INTEGER', 'ai_reports ADD COLUMN answer_by TEXT', 'ai_reports ADD COLUMN told INTEGER', 'ai_notify ADD COLUMN told_via TEXT', 'ai_messages ADD COLUMN cut INTEGER', 'ai_phones ADD COLUMN offer_cut INTEGER', 'ai_phones ADD COLUMN can_forms INTEGER', 'ai_takes ADD COLUMN text TEXT', 'ai_groups ADD COLUMN offer_cut INTEGER', 'ai_calls ADD COLUMN busy INTEGER', 'ai_phones ADD COLUMN can_download INTEGER', 'ai_calls ADD COLUMN busy_at INTEGER',
       ].map((sql) => d.prepare(`ALTER TABLE ${sql}`).run().catch(() => {}))))
       .catch((e) => { ready.delete(d); throw e; }));
   }
@@ -407,6 +407,7 @@ export function rulesFor(cfg, row, phone = row?.phone, group = null, client = nu
     sayRemaining: r.say_remaining != null ? !!r.say_remaining : k.say_remaining != null ? !!k.say_remaining : cfg.sayRemaining,
     allowService: r.allow_service != null ? !!r.allow_service : k.allow_service != null ? !!k.allow_service : cfg.allowService,
     // the phone's own choice, else its group's, else the general one
+    canDownload: admin || !!r.can_download, // searching and downloading songs from the web
     offerCut: r.offer_cut != null ? !!r.offer_cut : g.offer_cut != null ? !!g.offer_cut : cfg.offerCut !== false,
   };
 }

@@ -2,11 +2,11 @@
 // functions, so the admin can say "block 0501234567", "give 0501234567 twenty questions a day",
 // "close the line", "how many questions today" … Each action runs here, the same as in the admin page.
 import { cleanConfig, geminiKey, listOf } from './data.js';
-import { describeAudio, readUrl, searchWeb, VOICES } from './gemini.js';
+import { describeAudio, readUrl, searchSongs, searchWeb, VOICES } from './gemini.js';
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
 import { addMaterial, getMaterial, keepAudio, listMaterials } from './files.js';
-import { logIssue, underRoot, argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog } from './files.js';
+import { logIssue, underRoot, argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog, saveWebAudio } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
 import { tzintukTime, readExtIni, writeExtIni } from './tzintuk.js';
@@ -373,7 +373,7 @@ export const FILE_DECLARATIONS = [
 ];
 
 const hhmmOf = (s) => new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(s * 1000));
-const ORIGIN = { mail: 'נשלח במייל', email: 'נשמר מהמייל', call: 'הוקלט בטלפון', phone: 'נשמר בשיחה', music: 'מוזיקה שנוצרה', admin: 'מהמנהל' };
+const ORIGIN = { web: 'הורד מהאינטרנט', mail: 'נשלח במייל', email: 'נשמר מהמייל', call: 'הוקלט בטלפון', phone: 'נשמר בשיחה', music: 'מוזיקה שנוצרה', admin: 'מהמנהל' };
 const materialView = (m) => ({ id: `lib:${m.id}`, name: m.name, kind: m.kind === 'text' ? 'טקסט' : 'קובץ שמע', from: ORIGIN[m.origin] || m.origin, at: hhmmOf(m.at), seconds: m.seconds ?? undefined, note: m.note || undefined, text: m.kind === 'text' ? m.text : undefined, text_is_cut: m.text_len > 300 || undefined });
 
 /** The file tools for one request (e-mail or call), working on `system`. */
@@ -701,6 +701,7 @@ export const CALL_NOTE = [
 
 const CALL_DECLARATIONS = [
   { name: 'read_url', description: 'קריאת דף אינטרנט ציבורי (בלי כניסה עם סיסמה) וסיכום מה כתוב בו לפי הבקשה.', parameters: { type: 'OBJECT', properties: { url: { type: 'STRING', description: 'כתובת האתר, למשל ynet.co.il או כתובת מלאה' }, request: { type: 'STRING', description: 'מה לחפש או לסכם בדף' } }, required: ['url'] } },
+  { name: 'find_song', description: 'חיפוש שירים ומוזיקה ברשת והורדה שלהם לחומרים של הלקוח (למשל למוזיקת רקע להודעה). action=search עם query: מחזיר דפים שנמצאו. action=download עם url (דף או קובץ): מוריד את קובץ השמע ושומר אותו בחומרים (lib:<מספר>), ואז אפשר להשתמש בו כמקור או כמוזיקת רקע ב-audio_job. חיפוש והורדה של שירים לעבודה על המערכת הם חלק מהעבודה, גם כשהשיחה מוגבלת לנושא.', parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['search', 'download'] }, query: { type: 'STRING', description: 'בחיפוש: שם השיר, הזמר או האלבום, וסגנון' }, url: { type: 'STRING', description: 'בהורדה: כתובת הדף או הקובץ, מתוצאות החיפוש או שהלקוח אמר' }, pick: { type: 'INTEGER', description: 'בהורדה, כשבדף יש כמה קבצים: מספר הקובץ מהרשימה' }, name: { type: 'STRING', description: 'בהורדה: שם לשמירה בחומרים' } }, required: ['action'] } },
   { name: 'web_search', description: 'חיפוש מידע עדכני ברשת (Google). מחזיר את העובדות שנמצאו.', parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: 'מה לחפש, כולל מקום ותאריך כשצריך' } }, required: ['query'] } },
   { name: 'end_call', description: 'ניתוק השיחה אחרי התשובה הנוכחית (שתכלול משפט פרידה).', parameters: { type: 'OBJECT', properties: {} } },
   { name: 'new_conversation', description: 'התחלת שיחה חדשה מההתחלה אחרי התשובה הנוכחית.', parameters: { type: 'OBJECT', properties: {} } },
@@ -805,7 +806,7 @@ function guides(systems) {
     'לפני כל העלאה, צינתוק או שינוי במערכת שיש לה הנחיות כאלה, בדוק מה ההנחיות אומרות על סוג הדבר הזה (למשל הודעה לכולם). אם הן אומרות שצריך עוד צעדים (להעלות גם לשלוחה נוספת, לשלוח צינתוק לרשימות), אמור למשתמש את כל הצעדים ושאל אם לבצע את כולם, או רק חלק. אם לא ברור מאיזה סוג הדבר, שאל. אל תבצע צעד נוסף בלי אישור, ואחרי הביצוע אמור מה נעשה בכל צעד. לכמה שלוחות: audio_job אחד, ואז אותו מקור (draft:<מספר>) לכל שלוחה נוספת.';
 }
 
-export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null, conv = null, system = null, systems = null, limited = false, via = 'phone', who: whoKey = phone, attachments = [], createdDrafts = [], emails = [], name: clientName = '', history = [], fetchImpl = fetch }) {
+export function callFunctions(env, { cfg, key, admin, canDownload = !!admin, phone, ctx, callId = null, conv = null, system = null, systems = null, limited = false, via = 'phone', who: whoKey = phone, attachments = [], createdDrafts = [], emails = [], name: clientName = '', history = [], fetchImpl = fetch }) {
   systems = systems || (system ? [system] : []);
   const mail = via === 'email';
   const noCall = mail || via === 'admin'; // by mail or from the admin page: no live call to end, record in or ring after
@@ -831,7 +832,7 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
   const canBrowse = !limited && !!callId && (cfg.browse === 'all' || (cfg.browse === 'admin' && admin));
   const adm = admin ? adminFunctions(env, phone, fetchImpl) : null;
   const real = canBrowse && hasBrowser(env);
-  const declarations0 = [...(files ? files.declarations : []), ...(canBrowse ? [real ? REAL_BROWSER_DECLARATION : BROWSE_DECLARATION] : []), ...CALL_DECLARATIONS.filter((d) => (conv || !/_conversation/.test(d.name) || d.name === 'new_conversation') && (!['web_search', 'read_url'].includes(d.name) || (cfg.webSearch && !limited)) && (d.name !== 'create_music' || (cfg.musicEnabled && !limited))), ...(adm ? adm.declarations : [])];
+  const declarations0 = [...(files ? files.declarations : []), ...(canBrowse ? [real ? REAL_BROWSER_DECLARATION : BROWSE_DECLARATION] : []), ...CALL_DECLARATIONS.filter((d) => (conv || !/_conversation/.test(d.name) || d.name === 'new_conversation') && (d.name !== 'find_song' || canDownload) && (!['web_search', 'read_url'].includes(d.name) || (cfg.webSearch && !limited)) && (d.name !== 'create_music' || (cfg.musicEnabled && !limited))), ...(adm ? adm.declarations : [])];
   const declarations = [...declarations0, ...EXTRA_DECLARATIONS, MY_REPORTS_DECLARATION, ...(!noCall && callId ? [RING_DECLARATION] : []), ...(admin ? ADMIN_REPORT_DECLARATIONS : [])]
     .filter((d) => !noCall || !['end_call', 'new_conversation', 'start_recording'].includes(d.name));
   return {
@@ -906,6 +907,16 @@ export function callFunctions(env, { cfg, key, admin, phone, ctx, callId = null,
         state.secrets.push(...secretsOf(args.fields));
         const r = await browse(env, { callId, url: args.url, method: args.method, fields: args.fields, fetchImpl });
         return { page: r };
+      }
+      if (name === 'find_song') {
+        if (!canDownload) throw new Error('אין לך הרשאה לחפש ולהוריד שירים מהרשת. אפשר לבקש מהמנהל (report_to_admin)');
+        if (args.action === 'download') {
+          const r = await saveWebAudio(env, { phone, url: args.url, name: args.name, pick: args.pick, fetchImpl });
+          return r.saved ? { ...r, note: 'נשמר בחומרים. אפשר להשמיע (play_file לא; השתמש ב-audio_job עם המקור הזה כדי ליצור טיוטה) או לשלב כמוזיקת רקע' } : r;
+        }
+        const r = await searchSongs({ key, cfg, query: String(args.query ?? '').slice(0, 300), fetchImpl });
+        state.tokens += r.tokens;
+        return { found: r.text, pages: r.pages, note: 'לכל דף אפשר לנסות action=download עם ה-url. אם אין בו קובץ, נסה דף אחר' };
       }
       if (name === 'web_search') {
         if (!cfg.webSearch) throw new Error('החיפוש ברשת כבוי');

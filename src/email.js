@@ -112,7 +112,7 @@ export async function handleEmail(env, parsed, { reply, ctx, fetchImpl = fetch }
   ].join('\n\n');
   const createdDrafts = [];
   const key = await geminiKey(env);
-  const fns = callFunctions(env, { cfg, key, admin, phone, ctx, callId: conv, conv, systems, limited: !!rules.topics, via: 'email', who: phone, attachments, createdDrafts, emails: listOf(client.emails), name: client.name || '', history, fetchImpl });
+  const fns = callFunctions(env, { cfg, key, admin, canDownload: admin || rules.canDownload, phone, ctx, callId: conv, conv, systems, limited: !!rules.topics, via: 'email', who: phone, attachments, createdDrafts, emails: listOf(client.emails), name: client.name || '', history, fetchImpl });
   const info = [
     `פרטי הלקוח: ${client.name || ''} (טלפון ${phone}).${systems.length ? ` המערכות שלו: ${systems.map((x) => x.name).join(', ')}.` : ' אין לו מערכות משויכות.'}`,
     ...(await clientFiles(env, phone, { hasSystem: systems.length > 0 })),
@@ -138,7 +138,7 @@ export async function handleEmail(env, parsed, { reply, ctx, fetchImpl = fetch }
     if (rules.topics && !fns.state.memory && !fns.state.reported && !(rules.allowService && aboutTheService(`${parsed.subject || ''} ${parsed.text || ''}`))) {
       // the technical topics limit, as in a call: a separate check; when it cannot tell, no answer
       let ok = false;
-      try { ok = await onTopic({ key, cfg, topics: rules.topics, question: request, answer, allowService: rules.allowService, fetchImpl }); } catch (e) { console.error('[ivr-ai] mail topic guard', e?.message || e); }
+      try { ok = await onTopic({ key, cfg, topics: rules.topics, question: request, answer, allowService: rules.allowService, songs: rules.canDownload, fetchImpl }); } catch (e) { console.error('[ivr-ai] mail topic guard', e?.message || e); }
       if (!ok) { answer = offTopicText(rules.topics); fns.state.attachments.length = 0; }
     }
   } catch (e) {

@@ -490,3 +490,61 @@ export async function saveMailTakes(env, { phone, msgId, attachments, fetchImpl 
   }
   return ids;
 }
+
+// ------------------------------------------------------------------ songs from the web
+const AUDIO_EXT = /\.(mp3|wav|m4a|ogg|oga|aac|flac|opus|wma)(\?|#|$)/i;
+const MAX_WEB_AUDIO = 25 * 1024 * 1024;
+const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36' };
+
+/** The audio files a page links to or embeds, the likely ones first. */
+export function audioLinks(html, base) {
+  const found = new Set();
+  const add = (u) => { try { const x = new URL(u.replace(/&amp;/g, '&'), base).href; if (/^https?:/.test(x)) found.add(x); } catch { /* not a link */ } };
+  for (const m of html.matchAll(/<(?:audio|source)\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) add(m[1]);
+  for (const m of html.matchAll(/\b(?:href|src|data-src|data-url|content)\s*=\s*["']([^"']+)["']/gi)) if (AUDIO_EXT.test(m[1])) add(m[1]);
+  for (const m of html.matchAll(/https?:\\?\/\\?\/[^"'\s<>]+?\.(?:mp3|m4a|ogg|wav)\b[^"'\s<>]*/gi)) add(m[0].replace(/\\\//g, '/'));
+  return [...found].sort((a, b) => (/\.mp3/i.test(b) ? 1 : 0) - (/\.mp3/i.test(a) ? 1 : 0)).slice(0, 20);
+}
+
+async function fetchCapped(url, fetchImpl) {
+  const res = await fetchImpl(url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error(`האתר החזיר ${res.status}`);
+  const len = +(res.headers.get('content-length') || 0);
+  if (len > MAX_WEB_AUDIO) throw new Error(`הקובץ גדול מדי (${Math.round(len / 1048576)}MB, עד 25MB)`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.length > MAX_WEB_AUDIO) throw new Error('הקובץ גדול מדי (עד 25MB)');
+  return { bytes, type: String(res.headers.get('content-type') || '').toLowerCase(), url: res.url || url };
+}
+const isAudio = (r) => /^audio\/|application\/octet-stream|video\/mp4/.test(r.type) || (AUDIO_EXT.test(r.url) && !/html/.test(r.type));
+
+/**
+ * A song from a link (a file, or a page that has one) into the client's materials. When the page has several
+ * files and none was chosen, returns them to choose from.
+ */
+export async function saveWebAudio(env, { phone, url, name, pick = 0, fetchImpl = fetch }) {
+  const own = await yemotToken(env);
+  if (!own) throw new Error('לא הוגדר חיבור לימות המשיח');
+  if (!/^https?:\/\//i.test(String(url || ''))) throw new Error('צריך כתובת מלאה (https://...)');
+  let r = await fetchCapped(String(url), fetchImpl);
+  let from = r.url;
+  if (!isAudio(r)) {
+    if (!/html|text/.test(r.type)) throw new Error(`בכתובת הזו אין קובץ שמע (${r.type || 'סוג לא ידוע'})`);
+    const links = audioLinks(new TextDecoder().decode(r.bytes), r.url);
+    if (!links.length) throw new Error('לא מצאתי קובץ שמע להורדה בדף הזה. נסה דף אחר או קישור ישיר לקובץ');
+    if (links.length > 1 && !pick) {
+      const files = links.slice(0, 15).map((l, i) => ({ pick: i + 1, file: decodeURIComponent(l.split('/').pop().split('?')[0]).slice(0, 80) }));
+      return { choose: true, page: r.url, files, note: 'בדף יש כמה קבצים. אמור את השמות ושאל איזה להוריד, ואז הפעל שוב עם אותה כתובת ועם pick' };
+    }
+    from = links[Math.max(0, Math.min(links.length - 1, (Number(pick) || 1) - 1))];
+    r = await fetchCapped(from, fetchImpl);
+    if (!isAudio(r)) throw new Error('הקישור בדף לא הוביל לקובץ שמע');
+  }
+  const file = decodeURIComponent(from.split('/').pop().split('?')[0] || 'song').slice(0, 80);
+  const title = String(name || '').trim() || file.replace(/\.\w{2,4}$/, '');
+  const key = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const path = await upload(own, `/aiq/web_${key}`, r.bytes, fetchImpl, r.type && !/octet/.test(r.type) ? r.type.split(';')[0] : 'audio/mpeg', file);
+  const take = await saveTake(env, { phone, callId: `web:${key}`, qName: 'a1', path, material: false });
+  const id = await addMaterial(env, { phone, kind: 'audio', name: title, origin: 'web', path, ref: `take:${take}`, note: `הורד מ-${from}`.slice(0, 500) });
+  return { saved: true, material: `lib:${id}`, name: title, from, mb: Math.round(r.bytes.length / 104857.6) / 10 };
+}
+

@@ -229,7 +229,7 @@ async function onQuestion(c, { n, value }) {
   const path = `${REC_FOLDER}/${recName(callId, n)}.wav`;
   const token = record || cfg.voice === 'gemini' ? await yemotToken(env) : null;
   const key = await geminiKey(env);
-  const fns = callFunctions(env, { cfg, key, admin: rules.admin, phone: c.phone, ctx: c.ctx, callId, conv, history, emails: listOf((await getPhone(env, c.phone))?.emails), name: (await getPhone(env, c.phone))?.name || '', systems: c.systems, limited: !!rules.topics, fetchImpl: c.fetchImpl });
+  const fns = callFunctions(env, { cfg, key, admin: rules.admin, canDownload: rules.canDownload, phone: c.phone, ctx: c.ctx, callId, conv, history, emails: listOf((await getPhone(env, c.phone))?.emails), name: (await getPhone(env, c.phone))?.name || '', systems: c.systems, limited: !!rules.topics, fetchImpl: c.fetchImpl });
   if (cfg.voice === 'gemini' && token && n > 1) await remove(token, `${answerPath(callId, n - 1)}.wav`, c.fetchImpl); // already played
   let row;
   try {
@@ -246,7 +246,7 @@ async function onQuestion(c, { n, value }) {
     if (question && rules.topics && !row.hangup && !row.newConversation && !row.memory && !(rules.allowService && aboutTheService(question))) {
       // the technical topic limit: a separate check of the question and the answer; when it cannot tell, no answer
       let ok = false;
-      try { ok = await onTopic({ key, cfg, topics: rules.topics, question, answer: r.text, allowService: rules.allowService, fetchImpl: c.fetchImpl }); }
+      try { ok = await onTopic({ key, cfg, topics: rules.topics, question, answer: r.text, allowService: rules.allowService, songs: rules.canDownload, fetchImpl: c.fetchImpl }); }
       catch (e) { console.error('[ivr-ai] topic guard', e?.message || e); row.answer = 'לא הצלחתי לבדוק את השאלה כרגע. נסו שוב'; row.play = null; row.record = false; }
       if (!ok && row.answer === r.text) { row.answer = offTopicText(rules.topics); row.play = null; row.record = false; row.offTopic = true; }
     }
@@ -445,7 +445,7 @@ export async function clientFiles(env, phone, { callId = null, hasSystem = true 
   const drafts = await pendingDrafts(env, phone);
   if (drafts.length) lines.push(`טיוטות שמחכות להחלטה (עוד לא הועלו), מהחדשה: ${drafts.map((d) => `טיוטה ${d.id} ל-${d.system} /${d.target_folder ? `${d.target_folder}/` : ''}${d.target_file} (${d.seconds ?? '?'} שנ׳, נוצרה ${hhmm(d.at)})`).join(', ')}.`);
   const takes = await recentTakes(env, phone, 5);
-  if (takes.length) lines.push(`הקלטות וקבצים של הלקוח (מהחדש): ${takes.map((t) => `take:${t.id} (${String(t.call_id).startsWith('mail:') ? 'קובץ ששלח במייל' : t.call_id === callId ? 'הוקלט בשיחה הזו' : 'הוקלט בטלפון'}, ${hhmm(t.at)})${t.text ? ` נאמר בה: "${String(t.text).replace(/\s+/g, ' ')}"` : ''}`).join('; ')}.`);
+  if (takes.length) lines.push(`הקלטות וקבצים של הלקוח (מהחדש): ${takes.map((t) => `take:${t.id} (${String(t.call_id).startsWith('mail:') ? 'קובץ ששלח במייל' : String(t.call_id).startsWith('web:') ? 'הורד מהאינטרנט' : t.call_id === callId ? 'הוקלט בשיחה הזו' : 'הוקלט בטלפון'}, ${hhmm(t.at)})${t.text ? ` נאמר בה: "${String(t.text).replace(/\s+/g, ' ')}"` : ''}`).join('; ')}.`);
   if (takes[0] && callId && takes[0].call_id === callId) lines.push(`ההקלטה האחרונה שהוקלטה בשיחה הזו היא take:${takes[0].id}. כשמדברים על "ההקלטה" או "מה שהקלטתי", זו היא.`);
   if (takes.some((t) => /לא תומלל/.test(t.text || ''))) lines.push('הקלטה שכתוב לידה "לא תומלל" קיימת ותקינה: רק הכתיבה של מה שנאמר בה נכשלה. אל תבקש להקליט אותה שוב ואל תאמר שהיא ריקה. אפשר לנסות describe_file, להשמיע אותה למתקשר (play_file) ולעבוד איתה כרגיל.');
   if (takes.length) lines.push('חשוב: השמע שמצורף לשאלה הוא מה שהמתקשר אומר לך עכשיו (הוראות), ואינו ההקלטה. מה יש בהקלטה יודעים רק מ"נאמר בה" שלמעלה או מ-describe_file. לעולם אל תאמר שההקלטה ריקה, שגויה או שיש בה רק הוראות בלי לבדוק כך.');

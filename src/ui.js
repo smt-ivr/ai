@@ -1036,6 +1036,7 @@ async function openPhone(phone, pane) {
     sec('mail', '<label class="f">מיילים של הלקוח (מופרדים בפסיק)<input name="emails" dir="ltr" value="' + esc(p.emails || '') + '" placeholder="name@example.com"></label>' +
       '<p class="hint">מייל ל-<b dir="ltr">ai@' + esc(host) + '</b> מהכתובות האלה מקבל את אותן הגדרות של הלקוח. כל כתובת שייכת ללקוח אחד בלבד.</p>' +
       '<div class="section-t">' + ic('phone') + ' מערכות שהלקוח יכול לעבוד עליהן</div>' +
+      sw('can_download', !!p.can_download, 'מותר לחפש ולהוריד שירים מהרשת', 'ה-AI מחפש שירים ומוזיקה באינטרנט, מוריד אותם לחומרים של המשתמש ומשלב אותם כמוזיקת רקע') +
       sw('can_forms', !!p.can_forms, 'מותר לבנות טפסים והרשמות', 'שלוחות הרשמה (למשל להסעה) ומקשים בקבצים שמובילים אליהן, במערכות שמאפשרות זאת. זו הרשאה מיוחדת') +
       (systems.length ? '<div class="grid2">' + systems.map((sy) => '<label class="switch"><input type="checkbox" name="sys" value="' + sy.id + '"' + ((p.system_ids || []).includes(sy.id) ? ' checked' : '') + '><div><b>' + esc(sy.name) + '</b></div></label>').join('') + '</div>'
         : '<p class="hint">עדיין לא חוברו מערכות (בלשונית "מערכות וטיוטות").</p>') +
@@ -1071,7 +1072,7 @@ async function openPhone(phone, pane) {
         instructions: f.get('instructions'), instr_mode: f.get('instr_mode'), topics: f.get('topics') || '',
         emails: f.get('emails') || '', system_ids: f.getAll('sys').map(Number),
         say_remaining: f.get('say_remaining') === '' ? null : f.get('say_remaining') === '1', allow_service: f.get('allow_service') === '' ? null : f.get('allow_service') === '1',
-        offer_cut: f.get('offer_cut') === '' ? null : f.get('offer_cut') === '1', can_forms: f.has('can_forms'),
+        offer_cut: f.get('offer_cut') === '' ? null : f.get('offer_cut') === '1', can_forms: f.has('can_forms'), can_download: f.has('can_download'),
       } });
       d.close(); toast('נשמר'); if (state.tab === 'phones') viewPhones().catch(fail);
     } catch (e) { $('#perr').textContent = e.message; toast(e.message, true); }

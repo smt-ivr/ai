@@ -2155,3 +2155,33 @@ test('faults told as they were, "where did we stop" from the last conversation, 
   const y = async () => new Response(JSON.stringify({ responseStatus: 'OK', active: [{ phone: '0501110000', name: 'א' }], blocked: [{ phone: '0501110001', name: null }] }));
   assert.deepEqual(await tzintukEntries('t', 'admins', y), [{ phone: '0501110000', name: 'א' }, { phone: '0501110001', name: undefined, blocked: true }]);
 });
+
+test('songs from the web: only with the permission; a page with one file is saved to the materials, with several it asks which', async () => {
+  globalThis.__wav = await import('../src/wav.js');
+  const { env } = await setup();
+  const y = fakeYemot();
+  await putSetting(env, 'yemot_token', 'own:pw');
+  const { audioLinks, saveWebAudio } = await import('../src/files.js');
+  assert.deepEqual(audioLinks('<audio src="/a/song.mp3"></audio><a href="https://x.com/b.ogg">b</a><a href="/page">p</a>', 'https://site.com/x'), ['https://site.com/a/song.mp3', 'https://x.com/b.ogg']);
+  const wav = globalThis.__wav.encodeWav(new Int16Array(8000).fill(1000), 8000);
+  const web = async (url, opts) => {
+    const u = String(url);
+    if (u === 'https://songs.example/one') return new Response('<html><audio><source src="/files/ashreinu.mp3"></audio></html>', { headers: { 'content-type': 'text/html' } });
+    if (u === 'https://songs.example/many') return new Response('<a href="/1.mp3">1</a><a href="/2.mp3">2</a>', { headers: { 'content-type': 'text/html' } });
+    if (u.startsWith('https://songs.example/')) return new Response(wav, { headers: { 'content-type': 'audio/mpeg' } });
+    return y.fetchImpl(url, opts);
+  };
+  const one = await saveWebAudio(env, { phone: '0501230000', url: 'https://songs.example/one', fetchImpl: web });
+  assert.equal(one.saved, true);
+  assert.equal(one.name, 'ashreinu');
+  const lib = await env.DB.prepare(`SELECT origin, name FROM ai_library WHERE id = ?`).bind(+one.material.slice(4)).first();
+  assert.deepEqual({ ...lib }, { origin: 'web', name: 'ashreinu' });
+  const many = await saveWebAudio(env, { phone: '0501230000', url: 'https://songs.example/many', fetchImpl: web });
+  assert.equal(many.choose, true);
+  assert.equal(many.files.length, 2);
+  assert.equal((await saveWebAudio(env, { phone: '0501230000', url: 'https://songs.example/many', pick: 2, name: 'שני', fetchImpl: web })).name, 'שני');
+  const names = (o) => callFunctions(env, { cfg: { webSearch: true, musicEnabled: false }, phone: '0501230000', ...o }).declarations.map((d) => d.name);
+  assert.ok(!names({}).includes('find_song'));
+  assert.ok(names({ canDownload: true }).includes('find_song'));
+  await assert.rejects(callFunctions(env, { cfg: {}, phone: '0501230000' }).run('find_song', { action: 'download', url: 'https://songs.example/one' }), /אין לך הרשאה/);
+});

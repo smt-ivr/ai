@@ -321,7 +321,7 @@ const ROUTES = [
     const createdDrafts = [];
     const t0 = Date.now();
     const key = await geminiKey(env);
-    const fns = callFunctions(env, { cfg, key, admin: rules.admin, phone, ctx: ctx.ctx, callId: head.call_id, conv: k, systems, limited: !!rules.topics, via: 'admin', who: phone, createdDrafts, emails: listOf(client.emails), name: client.name || '', history, fetchImpl: ctx.fetchImpl });
+    const fns = callFunctions(env, { cfg, key, admin: rules.admin, canDownload: rules.canDownload, phone, ctx: ctx.ctx, callId: head.call_id, conv: k, systems, limited: !!rules.topics, via: 'admin', who: phone, createdDrafts, emails: listOf(client.emails), name: client.name || '', history, fetchImpl: ctx.fetchImpl });
     const info = [
       `פרטי הלקוח: ${client.name || ''} (טלפון ${phone}).${systems.length ? ` המערכות שלו: ${systems.map((x) => x.name).join(', ')}.` : ' אין לו מערכות משויכות.'}`,
       ...(await clientFiles(env, phone, { hasSystem: systems.length > 0 })),
@@ -549,6 +549,7 @@ const ROUTES = [
     optInt(b.per_call, 1, 100, 'מספר השאלות לשיחה'), String(b.instructions ?? '').trim().slice(0, 8000), b.instr_mode === 'replace' ? 'replace' : 'add',
     groupId, optInt(b.music_per_day, 0, 1000, 'מספר קטעי המוזיקה'), String(b.topics ?? '').trim().slice(0, 1000), tri(b.say_remaining), tri(b.allow_service), ids.join(', '), emails, tri(b.offer_cut), t, t);
     // forms (registration extensions) cost: only for clients the admin allowed; kept when the page does not send it
+    if (typeof b.can_download === 'boolean') await run(env, `UPDATE ai_phones SET can_download = ? WHERE phone = ?`, b.can_download ? 1 : 0, phone);
     if (typeof b.can_forms === 'boolean') await run(env, `UPDATE ai_phones SET can_forms = ? WHERE phone = ?`, b.can_forms ? 1 : 0, phone);
     return json({ ok: true });
   }],
