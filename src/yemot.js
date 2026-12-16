@@ -39,6 +39,14 @@ export async function remove(token, path, fetchImpl = fetch) {
   catch (e) { console.error('[ivr-ai] delete recording', e?.message || e); }
 }
 
+/** Deletes one file, and says whether it really went (unlike remove, which is for our own temporary files). */
+export async function deleteFile(token, path, fetchImpl = fetch) {
+  const res = await call(token, 'FileAction', { action: 'delete', what: `ivr2:${path}` }, fetchImpl);
+  const d = await res.json().catch(() => ({}));
+  if (d.responseStatus !== 'OK') throw new YemotError(`המחיקה בימות המשיח נכשלה${d.message ? `: ${d.message}` : ''}`);
+  return true;
+}
+
 /** Checks a token (GetSession). Returns the system's number or throws. */
 export async function checkToken(token, fetchImpl = fetch) {
   const res = await call(token, 'GetSession', {}, fetchImpl);

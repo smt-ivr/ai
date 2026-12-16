@@ -14,8 +14,8 @@ import { addToTemplate, lastDays, listeningCsv, listeningReport, listeningRows, 
 import { addForm, cleanQuestions, entriesCsv, formEntries, formLink, formState, israelText, israelTime, KINDS, listForms, makeFormExtension } from './forms.js';
 import { aiExtension, askToRing, isRegistered, ringIfAsked, sendTzintuk, tzintukCaller, systemLists, tzintukEntries, listTzintuk, scheduleTzintuk, tzintukTasks, cancelTzintukTask } from './tzintuk.js';
 import { clientSystemIds } from './files.js';
-import { base64, remove } from './yemot.js';
-import { blockedBy, discardDrafts, draftForPlay, existing, folderInfo, fullPath, pendingDrafts, publishDrafts, rulesOfSystem } from './drafts.js';
+import { base64, deleteFile, download, remove, upload } from './yemot.js';
+import { blockedBy, discardDrafts, draftForPlay, existing, folderInfo, fullPath, isSystemMessage, pendingDrafts, publishDrafts, rulesOfSystem } from './drafts.js';
 import { session, yemotToken } from './yemot.js';
 import { filePath, listFiles, startMusic } from './media.js';
 import { startBackground } from './jobs.js';
@@ -48,7 +48,7 @@ const PER = { type: 'STRING', description: 'day | week | month | ever, או פר
 
 /** For a caller who is not an admin: admin requests are answered with who to ask. */
 export const userNote = (cfg) =>
-  `המתקשר אינו מנהל השלוחה. אם הוא מבקש פעולת ניהול (חסימה או הרשאה של טלפון, מכסות, הגדרות, קבוצות, משתמשים, יחידות או נתוני השלוחה), אמור לו בנימוס שהוא לא המנהל ואין לו הרשאה לזה, ושיבקש מ${cfg.adminName || 'מנהל השלוחה'}.`;
+  `המתקשר אינו מנהל השלוחה. רק פעולות ניהול של שלוחת ה-AI עצמה שמורות למנהל: חסימה או הרשאה של טלפונים, מכסות, הגדרות השלוחה, קבוצות, משתמשים, יחידות ונתוני השלוחה. אם הוא מבקש אחת מהן, אמור בנימוס שזה בידי המנהל ושיבקש מ${cfg.adminName || 'מנהל השלוחה'}. כל דבר אחר שאין לך כלי בשבילו (למשל פעולה במערכת שלו שעוד לא קיימת אצלך) אינו עניין של מנהל: אל תגיד לו שהוא לא מנהל או שחסרה לו הרשאה, אלא אמור בפשטות שאת זה אתה עוד לא יודע לעשות, והצע לשלוח בקשה (report).`;
 
 export const ADMIN_NOTE = [
   'המתקשר הוא מנהל השלוחה. יש לך כלים לפעולות ניהול: קבוצות של טלפונים (יצירה, צירוף, מכסה משותפת), מכסת מוזיקה, מידע על השלוחה, על החשבון (יחידות ימות המשיח, שימוש ב-Gemini) ועל טלפון, הרשאה או חסימה של טלפון, מכסה לטלפון, איפוס מונה, הגבלות כלליות, וכל הגדרות השלוחה (קול, מודל, חיפוש, פתיח, הנחיות ועוד).',
@@ -370,11 +370,15 @@ export const FILE_DECLARATIONS = [
     name: 'update_form', description: 'שינוי טופס: סגירה או פתיחה עכשיו, פתיחה וסגירה בשעה מסוימת, מקסימום נרשמים, נוסח הפתיחה או הסיום. רק אחרי אישור.',
     parameters: { type: 'OBJECT', properties: { form: { type: 'INTEGER' }, open: { type: 'BOOLEAN', description: 'true לפתוח עכשיו, false לסגור עכשיו' }, opens: { type: 'STRING', description: 'פתיחה בזמן: 2026-12-16 20:30 (שעון ישראל); ריק = מיד' }, closes: { type: 'STRING', description: 'סגירה בזמן: 2026-12-17 12:00; ריק = בלי' }, max_entries: { type: 'INTEGER', description: 'מקסימום נרשמים; 0 = ללא הגבלה' }, done: { type: 'STRING' }, intro: { type: 'STRING' }, confirmed: { type: 'BOOLEAN' } }, required: ['form'] },
   },
+  {
+    name: 'delete_file', description: 'מחיקת קובץ אחד מתוך שלוחה (למשל הפתיח M0000, או הודעה ממוספרת 005). רק קובץ: לעולם לא שלוחה, תיקייה או קובץ הגדרות. קודם בלי confirmed: מקבלים בדיוק איזה קובץ יימחק. אמור למשתמש את המערכת, השלוחה, שם הקובץ ומה הוא, ומחק (confirmed=true) רק אחרי שאמר במפורש כן. לפני המחיקה נשמר עותק בחומרים שלו, כך שאפשר להחזיר.',
+    parameters: { type: 'OBJECT', properties: { folder: { type: 'STRING', description: 'השלוחה, למשל 1 או 1/2' }, name: { type: 'STRING', description: 'שם הקובץ, למשל M0000 או 005' }, system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' }, confirmed: { type: 'BOOLEAN', description: 'רק אחרי אישור מפורש' } }, required: ['folder', 'name'] },
+  },
   { name: 'list_folder', description: 'רשימת הקבצים בשלוחה של המערכת.', parameters: { type: 'OBJECT', properties: { folder: { type: 'STRING', description: 'השלוחה, למשל 3 או 1/2. ריק = השלוחה הראשית' }, system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' } } } },
 ];
 
 const hhmmOf = (s) => new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(s * 1000));
-const ORIGIN = { web: 'הורד מהאינטרנט', mail: 'נשלח במייל', email: 'נשמר מהמייל', call: 'הוקלט בטלפון', phone: 'נשמר בשיחה', music: 'מוזיקה שנוצרה', admin: 'מהמנהל' };
+const ORIGIN = { backup: 'גיבוי לפני מחיקה', web: 'הורד מהאינטרנט', mail: 'נשלח במייל', email: 'נשמר מהמייל', call: 'הוקלט בטלפון', phone: 'נשמר בשיחה', music: 'מוזיקה שנוצרה', admin: 'מהמנהל' };
 const materialView = (m) => ({ id: `lib:${m.id}`, name: m.name, kind: m.kind === 'text' ? 'טקסט' : 'קובץ שמע', from: ORIGIN[m.origin] || m.origin, at: hhmmOf(m.at), seconds: m.seconds ?? undefined, note: m.note || undefined, text: m.kind === 'text' ? m.text : undefined, text_is_cut: m.text_len > 300 || undefined });
 
 /** The file tools for one request (e-mail or call), working on `system`. */
@@ -399,13 +403,46 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
     rounds: 8,
     async run(name, args) {
       // the tools that work on one system need to know which (publish/discard: the draft knows its system)
-      const sys = ['list_folder', 'check_target', 'audio_job', 'describe_file', 'create_form', 'file_key_action'].includes(name) ? pick(args.system) : null;
+      const sys = ['list_folder', 'delete_file', 'check_target', 'audio_job', 'describe_file', 'create_form', 'file_key_action'].includes(name) ? pick(args.system) : null;
       if (sys) args = argsUnderRoot(sys, args); // a line inside another system: its paths are under its extension
       const ctx = { ...base, system: sys };
       if (name === 'list_folder') {
         const info = await folderInfo(sys.token, cleanFolder(args.folder), fetchImpl);
         await sysLog(env, { system: sys, kind: 'list', detail: `/${cleanFolder(args.folder)}`, via, who });
         return { system: sys.name, folder: args.folder || '/', extension_type: info.typeName, files: info.files.slice(0, 80), system_messages: info.messages.slice(0, 40) };
+      }
+      if (name === 'delete_file') {
+        // careful: one file only, never an extension, a folder or its settings; a copy is kept first
+        const folder = cleanFolder(args.folder);
+        const file = String(args.name ?? '').trim().replace(/\.(wav|mp3|tts)$/i, '');
+        if (!/^[A-Za-z0-9_-]{1,40}$/.test(file) || /^ext$/i.test(file)) throw new Error('אפשר למחוק רק קובץ שמע או הודעה בשם פשוט (כמו M0000 או 005). שלוחות, תיקיות וקבצי הגדרות לא נמחקים כאן לעולם');
+        const blocked = blockedBy(rulesOfSystem(sys), folder, file);
+        if (blocked) throw new Error(`לא נמחק: ${blocked}`);
+        const info = await folderInfo(sys.token, folder, fetchImpl);
+        const hit = [...info.files, ...info.messages].filter((f) => f.base.toLowerCase() === file.toLowerCase() && /\.(wav|mp3|tts)$/i.test(f.name));
+        if (!hit.length) return { deleted: false, system: sys.name, folder: `/${folder}`, note: `אין בשלוחה /${folder} קובץ בשם ${file}. בדוק את השם (list_folder), ואל תמחק שום דבר אחר במקומו` };
+        const target = hit.map((f) => `/${fullPath(folder, f.name)}`);
+        const what = isSystemMessage(file) ? (/^M0000$/i.test(file) ? 'הפתיח של השלוחה' : 'הודעת מערכת של השלוחה') : 'קובץ בשלוחה';
+        if (args.confirmed !== true) return { needs_confirmation: true, system: sys.name, folder: `/${folder}`, file: hit.map((f) => f.name).join(', '), what, duration: hit[0].duration || undefined, description: hit[0].description || undefined, extension_type: info.typeName || undefined,
+          note: 'אמור במדויק: באיזו מערכת, באיזו שלוחה, איזה קובץ ומה הוא, שרק הקובץ הזה יימחק (השלוחה עצמה והקבצים האחרים נשארים), ושנשמר עותק בחומרים. שאל אם למחוק. מחק עם confirmed=true רק אחרי "כן" מפורש על הקובץ הזה' };
+        const own = await yemotToken(env);
+        const kept = [];
+        for (const f of hit) {
+          const path = `/${fullPath(folder, f.name)}`;
+          const bytes = await download(sys.token, path, fetchImpl);
+          const title = `גיבוי לפני מחיקה: ${sys.name} /${fullPath(folder, f.base)}`;
+          const note = `נמחק מ-${sys.name} ${path} (${what}). כדי להחזיר: להעלות את החומר הזה לאותו מקום`;
+          if (/\.tts$/i.test(f.name)) kept.push(await addMaterial(env, { phone: phone || who, kind: 'text', name: title, note, text: new TextDecoder().decode(bytes), origin: 'backup' }));
+          else {
+            if (!own) throw new Error('אין איפה לשמור עותק לפני המחיקה, ולכן לא נמחק');
+            const saved = await upload(own, `/aiq/lib_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, bytes, fetchImpl, /\.mp3$/i.test(f.name) ? 'audio/mpeg' : 'audio/wav', f.name, 60000);
+            kept.push(await addMaterial(env, { phone: phone || who, kind: 'audio', name: title, note, path: saved, origin: 'backup' }));
+          }
+        }
+        if (kept.some((k) => !k)) throw new Error('העותק לא נשמר, ולכן לא נמחק');
+        for (const t of target) await deleteFile(sys.token, t, fetchImpl);
+        await sysLog(env, { system: sys, kind: 'delete', detail: `${target.join(', ')} (גיבוי ${kept.map((k) => `lib:${k}`).join(', ')})`, via, who });
+        return { deleted: true, system: sys.name, files: target, backup: kept.map((k) => `lib:${k}`), note: 'אמור שהקובץ נמחק ושיש עותק בחומרים (אפשר להחזיר אותו בבקשה)' };
       }
       if (name === 'check_target') {
         const folder = cleanFolder(args.folder), file = String(args.name ?? '').trim().replace(/\.\w+$/, '');

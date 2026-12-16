@@ -2299,3 +2299,29 @@ test('songs: a Drive folder is indexed and found by name; Drive files download; 
   assert.equal(tab.sources[0].ok, 1);
   assert.ok(tab.log.length >= 3);
 });
+
+test('deleting a file: only a file, only after confirmation, and a copy is kept first; never an extension or settings', async () => {
+  globalThis.__wav = await import('../src/wav.js');
+  const { env } = await setup();
+  const y = fakeYemot();
+  y.files.set('/1/M0000.wav', y.files.get('/3/000.wav'));
+  const { fileTools } = await import('../src/tools.js');
+  const system = { id: 1, name: 'היכל', token: '0770000000:pw', rules: JSON.stringify({ deny: ['5'] }) };
+  await putSetting(env, 'yemot_token', '0770000000:pw');
+  const t = fileTools(env, { system, phone: '0501110000', via: 'phone', who: '0501110000', fetchImpl: y.fetchImpl });
+  const ask = await t.run('delete_file', { folder: '1', name: 'M0000' });
+  assert.equal(ask.needs_confirmation, true);
+  assert.equal(ask.what, 'הפתיח של השלוחה');
+  assert.ok(y.files.has('/1/M0000.wav') && !y.calls.includes('FileAction')); // nothing yet
+  await assert.rejects(t.run('delete_file', { folder: '1', name: 'ext.ini', confirmed: true }), /לא נמחקים/);
+  await assert.rejects(t.run('delete_file', { folder: '', name: '1', confirmed: true }).then((r) => { if (!r.deleted) throw new Error('לא נמחקים'); }), /לא נמחקים/); // an extension is not a file
+  await assert.rejects(t.run('delete_file', { folder: '5', name: '000', confirmed: true }), /חסום/);
+  const no = await t.run('delete_file', { folder: '1', name: 'M1000', confirmed: true });
+  assert.equal(no.deleted, false);
+  const done = await t.run('delete_file', { folder: '1', name: 'M0000', confirmed: true });
+  assert.equal(done.deleted, true);
+  assert.ok(!y.files.has('/1/M0000.wav') && y.files.has('/3/000.wav'));
+  const lib = await env.DB.prepare(`SELECT * FROM ai_library WHERE id = ?`).bind(Number(done.backup[0].slice(4))).first();
+  assert.equal(lib.origin, 'backup');
+  assert.ok(y.files.has(`${lib.path}.wav`)); // the copy is in our own system
+});
