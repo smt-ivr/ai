@@ -7,7 +7,7 @@ import { all, first, listOf, moveClients, nowSec, phoneOfEmail, run } from './da
 import { base64, download, remove, upload, yemotToken } from './yemot.js';
 import { describeAudio, NoTranscript, findPhrase, makeMusic, speak, VOICES } from './gemini.js';
 import { geminiKey, getConfig } from './data.js';
-import { clean, compress, crossJoin, echo, encodeWav, fade, join, loudness, mixMusic, parseWav, pitchShift, reverb, seconds, splice, split, timeStretch, trim, trimSilence, voicePreset } from './wav.js';
+import { clean, compress, crossJoin, echo, encodeWav, fade, join, loudness, mixMusic, parseWav, pitchShift, reverb, seconds, splice, split, tapeStop, timeStretch, trim, trimSilence, voicePreset } from './wav.js';
 import { blockedBy, makeDraft, rulesOfSystem } from './drafts.js';
 
 const API = 'https://www.call2all.co.il/ym/api/';
@@ -337,6 +337,7 @@ export async function runJob(env, ctx, params) {
     }
     if (fx.type === 'echo') audio = echo(audio, { ...fx, from, to });
     else if (fx.type === 'reverb') audio = reverb(audio, { ...fx, from, to });
+    else if (fx.type === 'stop') audio = tapeStop(audio, { from: fx.phrase ? to : from, length: fx.length });
     else throw new Error(`אפקט לא מוכר: ${fx.type}`);
   }
   if (params.compress) audio = compress(audio, { amount: Number(params.compress) || 0.5 });

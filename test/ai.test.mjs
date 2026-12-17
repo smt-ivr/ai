@@ -2642,3 +2642,31 @@ test('a long recording is checked in parts with the whole file times; in a call 
   await assert.rejects(S.locateSong(env, 'https://www.youtube.com/watch?v=abc', { fetchImpl: f }), /יוטיוב/);
   assert.deepEqual(S.audioLinks('<a href="https://www.gstatic.com/x/failure.mp3"></a><a href="/sounds/success.mp3"></a><a href="/songs/song.mp3"></a>', 'https://example.com/'), ['https://example.com/songs/song.mp3']);
 });
+
+test('effects: stop slows the song down to silence (like braking a record) and ends the file there', async () => {
+  const { tapeStop, seconds } = await import('../src/wav.js');
+  const rate = 8000;
+  const tone = new Int16Array(rate * 4); for (let i = 0; i < tone.length; i++) tone[i] = Math.round(10000 * Math.sin(i * 2 * Math.PI * 440 / rate));
+  const s = tapeStop({ rate, samples: tone }, { from: 1, length: 1 });
+  assert.equal(seconds(s), 2); // one second as it was, one second of slowing down, then the end
+  assert.equal(s.samples[100], tone[100]);
+  const cross = (a, b) => { let n = 0; for (let i = a + 1; i < b; i++) if ((s.samples[i - 1] < 0) !== (s.samples[i] < 0)) n++; return n; };
+  assert.ok(cross(rate * 1.6, rate * 1.8) < cross(rate * 1.0, rate * 1.2) / 2, 'the pitch falls');
+  assert.equal(s.samples[s.samples.length - 1], 0);
+  const end = tapeStop({ rate, samples: tone }, {}); // default: the stop is at the end
+  assert.ok(Math.abs(seconds(end) - 4) < 0.01);
+});
+
+test('ask: an empty answer after the tools ran gets one more round instead of failing', async () => {
+  const { ask } = await import('../src/gemini.js');
+  let n = 0;
+  const fetchImpl = async () => {
+    n++;
+    if (n === 1) return new Response(JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'x', args: {} } }] } }] }));
+    if (n === 2) return new Response(JSON.stringify({ candidates: [{ content: { parts: [] }, finishReason: 'STOP' }] }));
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'מוכן' }] } }] }));
+  };
+  const r = await ask({ key: 'k', cfg: { ...DEFAULTS, maxChars: 500 }, instructions: '', question: 'q', functions: { declarations: [{ name: 'x', description: 'x' }], run: async () => 'ok' }, fetchImpl });
+  assert.equal(r.text, 'מוכן');
+  assert.equal(n, 3);
+});

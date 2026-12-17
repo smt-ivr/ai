@@ -129,6 +129,7 @@ export async function ask({ key, cfg, instructions, question, audio = null, hist
 
   let tokens = 0;
   const actions = [];
+  let nudged = false;
   for (let round = 0; ; round++) {
     const data = await sendOk();
     tokens += data.usageMetadata?.totalTokenCount || 0;
@@ -157,7 +158,15 @@ export async function ask({ key, cfg, instructions, question, audio = null, hist
       continue;
     }
     const text = parts.filter((p) => !p.thought).map((p) => p.text || '').join('').trim();
-    if (!text) throw new AiError(`Gemini לא החזיר תשובה${cand?.finishReason ? ` (${cand.finishReason})` : ''}`);
+    if (!text) {
+      // Sometimes the model stops with no text at all after its tools ran. Ask once more for the answer itself.
+      if (!nudged && round < 30) {
+        nudged = true;
+        contents.push({ role: 'model', parts: [{ text: '...' }] }, { role: 'user', parts: [{ text: 'לא כתבת תשובה. המשך: אם צריך עוד פעולה, הפעל אותה; אחרת כתוב עכשיו את התשובה בטקסט.' }] });
+        continue;
+      }
+      throw new AiError(`Gemini לא החזיר תשובה${cand?.finishReason ? ` (${cand.finishReason})` : ''}`);
+    }
     if (!audio) return { text: shorten(text, cfg.maxChars), tokens, actions };
     const r = parseAudioReply(text);
     return { speaker: r.speaker, question: r.question, text: r.question ? shorten(r.answer, cfg.maxChars) : '', tokens, actions };

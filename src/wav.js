@@ -168,6 +168,30 @@ function range(a, from, to) {
 }
 
 /**
+ * Stop: the sound slows down and its pitch falls to nothing, as when a record or a tape is braked by hand, at
+ * `from` seconds (default: `length` before the end), over `length` seconds (default 1.2). After it, nothing:
+ * the rest of the file is dropped (a stop is the end; put more after it with sources).
+ */
+export function tapeStop(a, { from = null, length = 1.2 } = {}) {
+  const L = Math.max(0.2, Math.min(4, Number(length) || 1.2));
+  const n = a.samples.length, total = n / a.rate;
+  const at = from == null || from === '' ? Math.max(0, total - L) : Math.max(0, Math.min(total, Number(from)));
+  const s = Math.round(at * a.rate), len = Math.round(L * a.rate);
+  const out = new Float32Array(s + len);
+  for (let i = 0; i < s; i++) out[i] = a.samples[i];
+  let pos = s;
+  for (let i = 0; i < len; i++) {
+    const k = 1 - i / len;
+    const j = Math.floor(pos), f = pos - j;
+    const x = j < n - 1 ? a.samples[j] * (1 - f) + a.samples[j + 1] * f : 0;
+    const tail = Math.min(1, (len - 1 - i) / (0.06 * a.rate)); // no click at the very end
+    out[s + i] = x * Math.min(1, 0.35 + 0.65 * k) * tail;
+    pos += k * k; // slows faster and faster, like a hand on the record
+  }
+  return { rate: a.rate, samples: clip(out) };
+}
+
+/**
  * Echo: repeats of the sound, each `delay` seconds later and `decay` times quieter. On from..to only (the
  * repeats may go on after `to`, and the file grows when they pass its end).
  */

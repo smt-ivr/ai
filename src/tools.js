@@ -250,7 +250,7 @@ const EFFECT_PARAMS = {
   items: {
     type: 'OBJECT',
     properties: {
-      type: { type: 'STRING', enum: ['echo', 'reverb'], description: 'echo הד, reverb חלל (כמו אולם)' },
+      type: { type: 'STRING', enum: ['echo', 'reverb', 'stop'], description: 'echo הד, reverb חלל (כמו אולם), stop עצירה: השיר מאט והצליל יורד עד שהוא נעצר, כמו שעוצרים תקליט ביד ("שייעצר כזה, חורק"). ב-stop: from = מתי מתחילה העצירה, length = כמה שניות היא נמשכת, ואחריה הקובץ נגמר (להמשך, למשל צעקה אחרי העצירה: sources)' },
       from: { type: 'NUMBER', description: 'מאיזו שנייה (ריק = מההתחלה)' },
       to: { type: 'NUMBER', description: 'עד איזו שנייה (ריק = עד הסוף)' },
       phrase: { type: 'STRING', description: 'במקום from ו-to: המילים שעליהן האפקט' },
@@ -259,6 +259,7 @@ const EFFECT_PARAMS = {
       repeats: { type: 'INTEGER', description: 'בהד: כמה חזרות (ברירת מחדל 3)' },
       size: { type: 'NUMBER', description: 'בחלל: גודל החדר 0 עד 1' },
       mix: { type: 'NUMBER', description: 'בחלל: כמה מהאפקט 0 עד 1' },
+      length: { type: 'NUMBER', description: 'בעצירה: כמה שניות נמשכת ההאטה עד שקט (ברירת מחדל 1.2)' },
     },
     required: ['type'],
   },
