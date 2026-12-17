@@ -281,6 +281,31 @@ textarea{width:100%;resize:vertical;line-height:1.6}
 <dialog id="ask" class="narrow"></dialog>
 <div id="toast"></div>
 <script>
+/* written in old JavaScript on purpose: it runs on any browser, also one too old for the page itself, and shows
+   the error (and sends it to the server log) instead of a white page */
+(function () {
+  var sent = 0;
+  function report(m, bar) {
+    try {
+      if (bar) {
+        var d = document.getElementById('fatalErr');
+        if (!d) { d = document.createElement('div'); d.id = 'fatalErr'; d.setAttribute('dir', 'rtl'); d.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#b00020;color:#fff;padding:12px 14px;font:14px/1.5 sans-serif;white-space:pre-wrap;max-height:60vh;overflow:auto'; (document.body || document.documentElement).appendChild(d); }
+        d.textContent = 'תקלה בדף (כדאי לצלם ולשלוח): ' + m + '\nדפדפן: ' + navigator.userAgent;
+      }
+    } catch (e) { /* nothing more to do */ }
+    try {
+      if (sent++ > 5) return;
+      var x = new XMLHttpRequest();
+      x.open('POST', location.pathname.replace(/[^\/]*$/, '') + 'api/client-error');
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.send(JSON.stringify({ m: String(m).slice(0, 1500), ua: navigator.userAgent, at: location.hash }));
+    } catch (e) { /* nothing more to do */ }
+  }
+  window.onerror = function (msg, src, line, col, err) { report(msg + ' (' + line + ':' + col + ')' + (err && err.stack ? '\n' + String(err.stack).slice(0, 600) : ''), true); };
+  window.addEventListener('unhandledrejection', function (e) { var r = e && e.reason; report('Promise: ' + (r && (r.stack || r.message) || r), false); });
+})();
+</script>
+<script>
 'use strict';
 const BASE = location.pathname.replace(/[^/]*$/, '');
 const API = BASE + 'api/';

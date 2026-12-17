@@ -227,6 +227,12 @@ const talkUrl = (req) => { const u = new URL(req.url); return `${u.origin}${u.pa
 
 const ROUTES = [
   ['GET', /^status$/, async () => json({ ok: true }), { open: true }],
+  // an error in a browser showing the page: written to the server log only (open, so it works before a login too)
+  ['POST', /^client-error$/, async (env, req) => {
+    const t = await req.text().catch(() => '');
+    if (t.length < 4000) { let b = {}; try { b = JSON.parse(t); } catch { /* not JSON */ } console.log('client-error', JSON.stringify({ m: String(b.m || '').slice(0, 1500), ua: String(b.ua || '').slice(0, 300), at: String(b.at || '').slice(0, 40) })); }
+    return json({ ok: true });
+  }, { open: true }],
   ['POST', /^login$/, async (env, req) => json(await login(env, req)), { open: true }],
   ['POST', /^password$/, async (env, req) => json({ token: await changePassword(env, req) })],
 
