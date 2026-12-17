@@ -34,7 +34,8 @@ export async function handle(request, env, sub, ctx) {
     return new Response(CHAT_PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' } });
   }
   if (sub === '/' || sub === '/index.html') {
-    return new Response(PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' } });
+    // the page knows which deploy it came from, so it can offer the newer one (never forced)
+    return new Response(PAGE.replace('__PAGE_BUILD__', String(env.CF_VERSION_METADATA?.id || '').replace(/[^\w-]/g, '')), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' } });
   }
   return new Response('Not found', { status: 404 });
 }

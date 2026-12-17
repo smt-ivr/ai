@@ -64,6 +64,8 @@ main{max-width:1180px;margin:0 auto;padding:18px 16px 60px}
 .side-g{font-size:11.5px;font-weight:700;color:var(--muted);letter-spacing:.3px;padding:12px 12px 4px}
 .ver{display:inline-flex;align-items:center;gap:6px;margin-inline-start:10px;padding:5px 11px;border-radius:999px;border:1px solid var(--line, #ddd);background:var(--panel-2);color:var(--ink-2);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
 .ver svg{width:14px;height:14px}.ver b{font-weight:800}
+#updBar{position:fixed;inset-inline:12px;bottom:14px;z-index:9000;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:14px;background:var(--panel);color:var(--ink);border:1px solid var(--accent);box-shadow:0 8px 30px rgba(0,0,0,.18);max-width:560px;margin-inline:auto}
+#updBar .grow{flex:1;min-width:160px;overflow-wrap:anywhere}
 .ver.fresh{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
 @media (max-width:640px){.ver span{display:none}.ver{font-size:12px;padding:4px 8px}}
 .side-b{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;padding:9px 12px;border-radius:10px;color:var(--ink-2);cursor:pointer;font-weight:550;font-size:14.5px;text-align:start}
@@ -398,7 +400,13 @@ function toast(msg, bad) {
   requestAnimationFrame(() => t.classList.add('on'));
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2800);
 }
-const fail = (err) => toast(err.message || String(err), true);
+// a fault of the page itself (not a message from the server): said plainly, and sent to the server log with its place in the code
+const fail = (err) => {
+  const bug = err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError;
+  if (!bug) return toast((err && err.message) || String(err), true);
+  toast('תקלה בממשק (נרשמה אצלנו). נסו שוב, ואם חוזר: רעננו את הדף', true);
+  try { fetch(API + 'client-error', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ m: String(err.message) + '\n' + String(err.stack || '').slice(0, 900), ua: navigator.userAgent, at: location.hash + ' · ' + (document.querySelector('dialog[open]') ? 'dialog open' : '') }) }); } catch (e) { /* nothing more */ }
+};
 
 async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(API + path, { method, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -731,6 +739,25 @@ async function viewHome() {
   wireMsgs($('#main'), viewHome);
   liveLoop();
 }
+
+// a newer version went live while this page is open: offered with a button, never reloaded by itself
+const PAGE_BUILD = '__PAGE_BUILD__';
+let updSkip = '';
+async function checkUpdate() {
+  if (!PAGE_BUILD || PAGE_BUILD.indexOf('PAGE_BUILD') >= 0 || !token) return;
+  let v;
+  try { v = await api('version'); } catch (e) { return; }
+  if (!v.id || v.id === PAGE_BUILD || v.id === updSkip || $('#updBar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'updBar';
+  bar.innerHTML = ic('spark') + '<div class="grow"><b>יש גרסה חדשה' + (v.number ? ' (' + v.number + ')' : '') + '</b>' + (v.message ? '<div class="small muted">' + esc(String(v.message).split('\n')[0].slice(0, 140)) + '</div>' : '') + '</div>' +
+    '<button class="btn sm primary" id="updGo" type="button">' + ic('reset') + ' עדכון</button><button class="btn sm ghost" id="updLater" type="button">אחר כך</button>';
+  document.body.appendChild(bar);
+  $('#updGo').onclick = () => location.reload();
+  $('#updLater').onclick = () => { updSkip = v.id; bar.remove(); }; // asked again only for a version newer than this one
+}
+setInterval(checkUpdate, 180000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
 
 // which version of the site is live, and when it was published (stamped on deploy)
 async function showVersion() {
@@ -1307,7 +1334,7 @@ async function openPhone(phone, pane) {
         offer_cut: f.get('offer_cut') === '' ? null : f.get('offer_cut') === '1', can_forms: f.has('can_forms'), can_download: f.has('can_download'),
       } });
       d.close(); toast('נשמר'); if (state.tab === 'phones') viewPhones().catch(fail);
-    } catch (e) { $('#perr').textContent = e.message; toast(e.message, true); }
+    } catch (e) { $('#perr').textContent = e.message; fail(e); }
   };
   if (!phone) return;
   $('#preset').onclick = async () => {
@@ -1738,7 +1765,7 @@ function initRunner() {
       decls = r.declarations || [];
       $('#rtool').innerHTML = '<option value="">בחרו כלי… (' + decls.length + ')</option>' + decls.map((d) => '<option value="' + esc(d.name) + '">' + esc(d.name) + ' – ' + esc(String(d.description || '').slice(0, 70)) + '</option>').join('');
       $('#rform').innerHTML = ''; $('#rdesc').textContent = ''; $('#rrun').disabled = true;
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { fail(e); }
   };
   const field = (k, p, req) => {
     const t = p.type || 'STRING';
@@ -1778,7 +1805,7 @@ function initRunner() {
   $('#rtool').onchange = pick;
   $('#rrun').onclick = async () => {
     let a;
-    try { a = args(); } catch (e) { return toast(e.message, true); }
+    try { a = args(); } catch (e) { return fail(e); }
     const name = $('#rtool').value;
     if (!confirm('להפעיל את ' + name + '?\n' + JSON.stringify(a, null, 1))) return;
     $('#rrun').disabled = true;

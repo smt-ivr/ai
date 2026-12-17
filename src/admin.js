@@ -639,7 +639,7 @@ const ROUTES = [
     }
     const list = await all(env, `SELECT n, commit_id, message, deployed_at FROM ai_versions ORDER BY n DESC LIMIT 15`);
     const cur = meta.id ? await first(env, `SELECT n FROM ai_versions WHERE version_id = ?`, meta.id) : null;
-    return json({ number: cur?.n ?? BUILD.count ?? null, commit: BUILD.commit || '', message: BUILD.message || '', committed_at: BUILD.committedAt || null, deployed_at: deployed || null, history: list });
+    return json({ id: meta.id || '', number: cur?.n ?? BUILD.count ?? null, commit: BUILD.commit || '', message: BUILD.message || '', committed_at: BUILD.committedAt || null, deployed_at: deployed || null, history: list });
   }],
   ['GET', /^live$/, async (env, req, url, m, ctx) => json(await liveCalls(env, ctx.fetchImpl))],
   ['POST', /^phones\/([^/]+)\/reset$/, async (env, req, url, m) => {
