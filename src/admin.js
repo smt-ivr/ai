@@ -857,6 +857,34 @@ const ROUTES = [
     if (sid) return json(await all(env, `SELECT name, folder, url FROM ai_song_files WHERE source_id = ? ORDER BY folder, name LIMIT 500`, sid));
     return json(q ? await S.findInSources(env, q, 50) : []);
   }],
+  // Searching for songs from the page as in a call: the AI looks (our folders and the web) and can download;
+  // what it downloads is kept in the materials of the chosen client (by default the admin's own phone).
+  ['POST', /^songs\/ask$/, async (env, req, url, m, ctx) => {
+    const b = await body(req);
+    const question = String(b.q ?? '').trim().slice(0, 1000);
+    if (!question) throw new HttpError(400, 'כתבו מה לחפש');
+    const s = await songTools(env, ctx, b.phone);
+    const found = [];
+    const run0 = s.fns.run;
+    s.fns.run = async (n, a) => { const r = await run0(n, a); if (n === 'find_song') found.push({ action: a?.action || 'search', args: a, result: r }); return r; };
+    const history = (Array.isArray(b.history) ? b.history : []).slice(-6).map((h) => ({ question: String(h.question || '').slice(0, 1000), answer: String(h.answer || '').slice(0, 3000) }));
+    const t0 = Date.now();
+    const note = `חיפוש שירים מממשק הניהול: ${s.cfg.adminName || 'המנהל'} מחפש שיר או אלבום. השתמש ב-find_song בדיוק כמו בשיחה: חפש (בתיקיות שלנו וברשת), אמור בקצרה מה נמצא ומאיפה, והורד רק כשביקש להוריד או כשהבקשה ברורה ("תוריד את..."). מה שמורד נשמר בחומרים של ${s.label}. כאן אין שיחת טלפון: אין השמעה ואין צינתוק; אחרי הורדה אמור שזה בחומרים (lib:<מספר>). ענה בעברית, בקצרה.`;
+    let r;
+    try {
+      r = await ask({ key: s.key, cfg: { ...s.cfg, maxChars: 2500, timeoutSec: 90, backupModel: '' }, question, history, fetchImpl: ctx.fetchImpl, functions: s.fns,
+        instructions: [note, s.fns.note, s.rules.admin ? ADMIN_NOTE : userNote(s.cfg)].filter(Boolean).join('\n\n') });
+    } catch (e) { throw new HttpError(502, String(e?.message || e).slice(0, 500)); }
+    return json({ answer: r.text, found: songResults(found), for: s.label, ms: Date.now() - t0 });
+  }],
+  // a download button on a result: the same download as in a call, into the chosen client's materials
+  ['POST', /^songs\/download$/, async (env, req, url, m, ctx) => {
+    const b = await body(req);
+    if (!String(b.url || '').trim()) throw new HttpError(400, 'חסר קישור');
+    const s = await songTools(env, ctx, b.phone);
+    try { return json({ ...(await s.fns.run('find_song', { action: 'download', url: b.url, name: b.name || '', pick: Number(b.pick) || undefined })), for: s.label }); }
+    catch (e) { throw new HttpError(400, String(e?.message || e).slice(0, 500)); }
+  }],
   // a link checked without downloading: what the line finds there
   ['POST', /^songs\/try$/, async (env, req, url, m, ctx) => {
     const S = await import('./songs.js');
@@ -971,4 +999,34 @@ export async function handleAdmin(request, env, sub, ctx = {}) {
     console.error('[ivr-ai] admin', err?.stack || err);
     return json({ error: 'שגיאת שרת' }, 500);
   }
+}
+
+/** The song tools as in a call, for the page: saved for the chosen client (by default the admin's own phone). */
+async function songTools(env, ctx, who) {
+  const cfg = await getConfig(env);
+  const phone = normalizePhone(String(who || '')) || cfg.adminPhones[0] || '';
+  if (!phone) throw new HttpError(400, 'אין טלפון מנהל בהגדרות: בחרו לקוח שאצלו יישמר השיר');
+  const rules = await rulesOf(env, cfg, phone);
+  const client = (await getPhone(env, phone)) || {};
+  const systems = await systemsFor(env, { phone });
+  const key = await geminiKey(env);
+  const fns = callFunctions(env, { cfg, key, admin: rules.admin, canDownload: true, phone, ctx: ctx.ctx, systems, via: 'admin', who: phone, emails: listOf(client.emails), name: client.name || '', fetchImpl: ctx.fetchImpl });
+  return { cfg, key, rules, fns, phone, label: client.name ? `${client.name} (${phone})` : phone };
+}
+/** What find_song found, for buttons on the page: songs in our folders, albums, pages and links on the web, and downloads. */
+function songResults(found) {
+  const out = { folders: [], albums: [], web: [], links: [], downloads: [] };
+  for (const f of found) {
+    const r = f.result || {};
+    for (const x of r.option_from_our_folders || []) {
+      if (x.album) out.albums.push({ album: x.album, source: x.source, songs: (x.songs || []).slice(0, 40) });
+      else if (x.url) out.folders.push({ name: x.name, folder: x.folder || '', source: x.source || '', url: x.url });
+    }
+    for (const p of r.web_pages || []) if (p.url || p.uri) out.web.push({ title: p.title || p.url || p.uri, url: p.url || p.uri });
+    for (const l of Array.isArray(r.links) ? r.links : []) if (l?.url) out.links.push({ name: l.name || l.text || l.url, url: l.url });
+    if (r.choose && Array.isArray(r.files)) for (const x of r.files) out.links.push({ name: x.file, url: f.args?.url || r.page, pick: x.pick });
+    if (f.action === 'download' && (r.saved || r.downloading || r.indexing)) out.downloads.push({ name: r.name || f.args?.name || '', material: r.material || '', site: r.site || '', downloading: !!r.downloading, indexing: !!r.indexing });
+  }
+  const once = (a) => a.filter((x, i) => a.findIndex((y) => y.url === x.url && (y.pick || 0) === (x.pick || 0)) === i);
+  return { folders: once(out.folders).slice(0, 30), albums: out.albums.slice(0, 6), web: once(out.web).slice(0, 12), links: once(out.links).slice(0, 30), downloads: out.downloads };
 }

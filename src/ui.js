@@ -1011,6 +1011,20 @@ function srcState(x) {
   if (x.state === 'error' && !x.files) return '<span class="chip danger">לא נקראה</span>';
   return num(x.files || 0) + (x.folders ? '<div class="small muted">מ-' + num(x.folders) + ' תיקיות</div>' : '') + (x.indexed_at ? '<div class="small muted">' + ago(x.indexed_at) + '</div>' : '');
 }
+let songChat = [];
+/** What the AI found, with a download button on each: albums, songs in our folders, links, web pages. */
+function songFoundHtml(f) {
+  const dl = (url, name, pick) => '<button class="btn ghost sm" data-sgdl="' + esc(url) + '" data-name="' + esc(name || '') + '"' + (pick ? ' data-pick="' + pick + '"' : '') + ' type="button">' + ic('down') + ' הורדה</button>';
+  const row = (name, sub, btn) => '<tr><td>' + esc(name) + (sub ? '<div class="small muted">' + esc(sub) + '</div>' : '') + '</td><td style="white-space:nowrap">' + btn + '</td></tr>';
+  const table = (t, rows) => rows.length ? '<div class="section-t" style="margin:8px 0 4px">' + t + '</div><div class="table-wrap"><table><tbody>' + rows.join('') + '</tbody></table></div>' : '';
+  let h = '';
+  (f.downloads || []).forEach((d) => { h += '<div class="small" style="margin:6px 0">' + ic('check') + ' ' + esc(d.name || 'שיר') + (d.material ? ' · נשמר בחומרים ' + esc(d.material) : d.downloading ? ' · יורד ברקע' : d.indexing ? ' · התיקייה נקראת ברקע' : '') + (d.site ? ' · מ-' + esc(d.site) : '') + '</div>'; });
+  (f.albums || []).forEach((a) => { h += table(ic('folder') + ' ' + esc(a.album) + ' <span class="muted small">' + esc(a.source || '') + '</span>', (a.songs || []).map((x) => row((x.n ? x.n + '. ' : '') + x.name, '', dl(x.url, x.name)))); });
+  h += table('בתיקיות שלנו', (f.folders || []).map((x) => row(x.name, [x.source, x.folder].filter(Boolean).join(' · '), dl(x.url, x.name))));
+  h += table('קבצים וקישורים', (f.links || []).map((x) => row(x.name, '', dl(x.url, x.name, x.pick))));
+  h += table('ברשת', (f.web || []).map((x) => row(x.title, '', dl(x.url, x.title) + ' <a class="btn ghost sm" target="_blank" rel="noopener" href="' + esc(x.url) + '">' + ic('send') + '</a>')));
+  return h;
+}
 async function viewSongs() {
   const r = await api('songs');
   const main = $('#main');
@@ -1039,7 +1053,11 @@ async function viewSongs() {
             '<td style="white-space:nowrap">' + (x.kind !== 'site' ? '<button class="btn ghost sm" data-sfiles="' + x.id + '" title="השירים במקור">' + ic('down') + '</button><button class="btn ghost sm" data-sre="' + x.id + '" title="קריאה מחדש של התיקייה">' + ic('reset') + '</button>' : '') +
             '<button class="btn ghost sm" data-sedit="' + x.id + '" title="עריכה">' + ic('sliders') + '</button><button class="btn ghost icon sm" data-sdel="' + x.id + '" title="מחיקה">' + ic('trash') + '</button></td></tr>';
         }).join('') + '</tbody></table></div>' : '<div class="empty">' + ic('folder') + 'עוד אין מקורות. הוסיפו קישור לתיקייה בדרייב או לאתר</div>') + '</div>' +
-    '<div class="card"><div class="card-h"><h3>' + ic('search') + ' חיפוש במקורות</h3></div><div class="card-b"><div class="row" style="gap:8px"><input id="sgQ" placeholder="שם שיר או זמר" style="flex:1"><button class="btn" id="sgFind">' + ic('search') + ' חיפוש</button></div><div id="sgFound"></div></div></div>' +
+    '<div class="card"><div class="card-h"><h3>' + ic('search') + ' חיפוש והורדה עם ה-AI</h3><span class="grow"></span><button class="btn ghost sm" id="sgNew" type="button">' + ic('reset') + ' חיפוש חדש</button></div><div class="card-b">' +
+      '<p class="hint" style="margin-top:0">כמו בטלפון: כותבים מה מחפשים ("יש את אפריון של שווארץ?", "תוריד את רצועה 2"), וה-AI מחפש בתיקיות שלנו וברשת ומוריד. מה שירד נשמר בחומרים של הלקוח שבוחרים (ריק = אצלך).</p>' +
+      '<div class="row" style="gap:8px;flex-wrap:wrap"><input id="sgQ" placeholder="מה לחפש או להוריד" style="flex:1;min-width:200px"><input id="sgFor" list="sgPhones" placeholder="לשמור אצל (טלפון; ריק = אצלי)" style="width:220px"><datalist id="sgPhones"></datalist>' +
+      '<button class="btn primary" id="sgAsk">' + ic('spark') + ' שאל את ה-AI</button><button class="btn ghost" id="sgFind" title="חיפוש מהיר בשמות, רק בתיקיות שלנו, בלי AI">' + ic('search') + ' רק בתיקיות</button></div>' +
+      '<div id="sgChat"></div><div id="sgFound"></div></div></div>' +
     '<div class="card"><div class="card-h"><h3>' + ic('shield') + ' מה למדנו על אתרים</h3></div>' +
       (r.experience.length ? '<div class="table-wrap"><table><thead><tr><th>אתר</th><th>הצליחו</th><th>נכשלו</th><th class="hide-sm">תקלה אחרונה</th><th>מתי</th></tr></thead><tbody>' +
         r.experience.map((e) => '<tr><td dir="ltr" style="text-align:right">' + esc(e.site) + '</td><td>' + num(e.ok) + '</td><td>' + (e.fail ? '<span class="chip danger">' + num(e.fail) + '</span>' : '0') + '</td><td class="hide-sm small">' + esc(e.fail ? e.last_error || '' : '') + '</td><td class="small">' + ago(e.at) + '</td></tr>').join('') +
@@ -1083,7 +1101,35 @@ async function viewSongs() {
       box.innerHTML = f.length ? '<div class="table-wrap"><table><tbody>' + f.map((x) => '<tr><td>' + esc(x.name) + (x.folder ? '<div class="small muted">' + esc(x.folder) + '</div>' : '') + '</td><td class="small">' + esc(x.source || '') + '</td><td><a class="btn ghost sm" target="_blank" rel="noopener" href="' + esc(x.url) + '">' + ic('send') + '</a></td></tr>').join('') + '</tbody></table></div>' : '<div class="empty">לא נמצא במקורות</div>';
     } catch (e) { box.innerHTML = showTry({ error: e.message }); }
   };
-  $('#sgQ').onkeydown = (e) => { if (e.key === 'Enter') $('#sgFind').click(); };
+  $('#sgQ').onkeydown = (e) => { if (e.key === 'Enter') $('#sgAsk').click(); };
+  api('phones').then((ps) => { const dl = $('#sgPhones'); if (dl) dl.innerHTML = ps.map((p) => '<option value="' + esc(p.phone) + '">' + esc(p.name || '') + '</option>').join(''); }).catch(() => {});
+  const drawChat = () => {
+    $('#sgChat').innerHTML = songChat.map((h) => '<div class="msg"><div class="msg-q"><b>' + esc(h.question) + '</b></div><div class="msg-a" style="white-space:pre-wrap">' + (h.answer ? esc(h.answer) : '<div class="skel"></div>') + '</div>' + (h.found ? songFoundHtml(h.found) : '') + '</div>').join('');
+  };
+  drawChat();
+  $('#sgNew').onclick = () => { songChat = []; drawChat(); $('#sgFound').innerHTML = ''; };
+  $('#sgAsk').onclick = async () => {
+    const q = $('#sgQ').value.trim(); if (!q) return;
+    const btn = $('#sgAsk'); btn.disabled = true;
+    const turn = { question: q, answer: '' };
+    const history = songChat.filter((h) => h.answer).map((h) => ({ question: h.question, answer: h.answer }));
+    songChat.push(turn); drawChat(); $('#sgQ').value = '';
+    try { const r = await api('songs/ask', { method: 'POST', body: { q, phone: $('#sgFor').value.trim(), history } }); turn.answer = r.answer || '(אין תשובה)'; turn.found = r.found; }
+    catch (e) { turn.answer = 'תקלה: ' + (e.message || e); }
+    btn.disabled = false; drawChat();
+  };
+  if (!main.dataset.sgdl) main.dataset.sgdl = '1', main.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-sgdl]'); if (!b) return;
+    b.disabled = true; const was = b.innerHTML; b.innerHTML = 'מוריד…';
+    try {
+      const r = await api('songs/download', { method: 'POST', body: { url: b.dataset.sgdl, name: b.dataset.name || '', pick: +b.dataset.pick || 0, phone: $('#sgFor').value.trim() } });
+      if (r.saved) { b.innerHTML = ic('check') + ' ' + esc(r.material); toast('נשמר בחומרים של ' + r.for + ': ' + r.material); }
+      else if (r.downloading) { b.innerHTML = 'יורד ברקע'; toast('ההורדה רצה ברקע (אפשר לראות בלשונית עבודות ברקע)'); }
+      else if (r.indexing) { b.innerHTML = 'התיקייה נקראת'; toast('תיקיית הדרייב נקראת ברקע. נסו שוב בעוד כמה דקות'); }
+      else if (r.choose || r.links) { b.innerHTML = was; b.disabled = false; songChat.push({ question: 'מה יש ב: ' + (b.dataset.name || b.dataset.sgdl), answer: r.choose ? 'יש כאן כמה קבצים, בחרו מה להוריד' : 'אין כאן קובץ ישיר. אלה הקישורים שבדף', found: { links: r.choose ? (r.files || []).map((x) => ({ name: x.file, url: b.dataset.sgdl, pick: x.pick })) : (r.links || []).map((l) => ({ name: l.name || l.text || l.url, url: l.url })) } }); drawChat(); }
+      else { b.innerHTML = was; b.disabled = false; toast(r.error || r.note || 'לא הורד'); }
+    } catch (err) { b.innerHTML = was; b.disabled = false; fail(err); }
+  });
   if (r.sources.some((x) => x.state === 'indexing' && !srcStuck(x))) viewSongsSoon(8000);
   $$('[data-phone]', main).forEach((b) => { b.onclick = () => openPhone(b.dataset.phone); });
   $$('[data-sdel]', main).forEach((b) => { b.onclick = async () => { if (!confirm('למחוק את המקור? (השירים שכבר הורדו נשארים)')) return; try { await api('songs/sources/' + b.dataset.sdel, { method: 'DELETE' }); toast('נמחק'); viewSongs().catch(fail); } catch (e) { fail(e); } }; });

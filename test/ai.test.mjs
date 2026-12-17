@@ -2314,6 +2314,22 @@ test('songs: a Drive folder is indexed and found by name; Drive files download; 
   const tab = (await admin(env, 'GET', 'songs', null, token)).data;
   assert.equal(tab.sources.find((x) => x.id === add.data.id).ok, 1);
   assert.ok(tab.log.length >= 3);
+  // from the page, as in a call: the AI searches (here our folders), and a button downloads into a chosen client's materials
+  let turns = 0;
+  const withAi = async (url, opts) => {
+    if (!String(url).includes('generativelanguage')) return web(url, opts);
+    turns++;
+    const parts = turns === 1 ? [{ functionCall: { name: 'find_song', args: { action: 'search', query: 'מחרוזת חופה', web: false } } }] : [{ text: 'מצאתי את מחרוזת חופה בתיקייה חתונות' }];
+    return new Response(JSON.stringify({ candidates: [{ content: { role: 'model', parts } }], usageMetadata: { totalTokenCount: 5 } }), { headers: { 'Content-Type': 'application/json' } });
+  };
+  const asked = (await admin(env, 'POST', 'songs/ask', { q: 'יש מחרוזת חופה?', phone: '0501230000' }, token, withAi)).data;
+  assert.match(asked.answer, /מחרוזת חופה/);
+  assert.equal(asked.found.folders[0].name, 'מחרוזת חופה.mp3');
+  const dl = (await admin(env, 'POST', 'songs/download', { url: asked.found.folders[0].url, name: 'מחרוזת חופה', phone: '0501230000' }, token, web)).data;
+  assert.equal(dl.saved, true);
+  const kept = await env.DB.prepare(`SELECT phone, origin FROM ai_library WHERE id = ?`).bind(Number(dl.material.slice(4))).first();
+  assert.deepEqual([kept.phone, kept.origin], ['0501230000', 'web']);
+  assert.equal((await admin(env, 'POST', 'songs/ask', { q: '' }, token, withAi)).status, 400);
 });
 
 test('deleting a file: only a file, only after confirmation, and a copy is kept first; never an extension or settings', async () => {
