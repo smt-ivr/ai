@@ -966,7 +966,11 @@ const ROUTES = [
   }],
   ['GET', /^drafts\/(\d+)\/audio$/, async (env, req, url, m, ctx) => {
     try { return new Response(await draftAudio(env, +m[1], ctx.fetchImpl), { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'private, max-age=600' } }); }
-    catch (e) { if (e instanceof YemotError) throw new HttpError(404, 'הטיוטה לא נמצאה'); throw e; }
+    catch (e) {
+      if (!(e instanceof YemotError)) throw e;
+      const d = await first(env, `SELECT status, published_path FROM ai_drafts WHERE id = ?`, +m[1]);
+      throw new HttpError(404, d?.status === 'published' ? `הקובץ כבר לא נמצא במקום שאליו הועלה (${d.published_path || ''}): כנראה נמחק או הוחלף מאז` : d?.status === 'discarded' ? 'הטיוטה בוטלה, ולכן הקובץ שלה נמחק' : 'הטיוטה לא נמצאה');
+    }
   }],
   ['POST', /^drafts\/(\d+)\/publish$/, async (env, req, url, m, ctx) => {
     const b = await body(req);

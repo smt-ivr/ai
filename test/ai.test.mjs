@@ -917,6 +917,10 @@ test('audio jobs by phone: a linked phone gets the file tools for its system; ot
   await linked.run('play_file', { type: 'draft', id: done.drafts[0].draft });
   assert.deepEqual(linked.state.play, [`/aiq/dr_${done.drafts[0].draft}`]);
   assert.deepEqual((await linked.run('publish_draft', { ids: [done.drafts[0].draft] })).published.map((x) => x.uploaded), ['/4/001']);
+  // after it was uploaded: heard from where it went (the page), and a call is told where to play it from
+  const { draftAudio } = await import('../src/drafts.js');
+  assert.ok((await draftAudio(env, done.drafts[0].draft, y.fetchImpl)).length > 44);
+  await assert.rejects(linked.run('play_file', { type: 'draft', id: done.drafts[0].draft }), /type=ext, path=4\/001/);
   const other = callFunctions(env, { cfg: { webSearch: false, musicEnabled: false }, phone: '0500000000', system: null });
   assert.ok(!other.declarations.some((d) => d.name === 'audio_job'));
 });

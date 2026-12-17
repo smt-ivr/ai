@@ -122,7 +122,12 @@ async function ownDraft(env, ctx, id) {
 /** For playing a draft in a call (it is in the AI line's own system). */
 export async function draftForPlay(env, ctx, id) {
   const d = await ownDraft(env, ctx, id);
-  if (d.status !== 'draft') throw new Error(`טיוטה ${id} כבר ${d.status === 'published' ? 'הועלתה' : 'בוטלה'}`);
+  if (d.status === 'published') {
+    const sys = await first(env, `SELECT name FROM ai_systems WHERE id = ?`, d.system_id);
+    const at = String(d.published_path || `/${fullPath(d.target_folder, d.target_file)}`).replace(/^\//, '');
+    throw new Error(`טיוטה ${id} כבר הועלתה ל-${at}${sys ? ` במערכת ${sys.name}` : ''}. השמע אותה משם: play_file עם type=ext, path=${at}${sys ? `, system=${sys.name}` : ''} (ואל תאמר שהיא לא נמצאה)`);
+  }
+  if (d.status !== 'draft') throw new Error(`טיוטה ${id} בוטלה, והקובץ שלה נמחק`);
   return draftPath(d.id);
 }
 
@@ -178,5 +183,11 @@ export async function discardDrafts(env, ctx, ids) {
 
 /** A draft's audio (for the admin page and for e-mail). */
 export async function draftAudio(env, id, fetchImpl = fetch) {
+  const d = await first(env, `SELECT d.*, s.token FROM ai_drafts d LEFT JOIN ai_systems s ON s.id = d.system_id WHERE d.id = ?`, Number(id));
+  // a published draft: its own copy was removed on upload, so it is heard from where it was uploaded
+  if (d?.status === 'published' && d.token) {
+    const at = d.published_path || `/${fullPath(d.target_folder, d.target_file)}`;
+    return new Uint8Array(await download(d.token, /\.\w{2,4}$/.test(at) ? at : `${at}.wav`, fetchImpl));
+  }
   return new Uint8Array(await download(await yemotToken(env), `${draftPath(Number(id))}.wav`, fetchImpl));
 }
