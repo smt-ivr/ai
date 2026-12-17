@@ -747,7 +747,7 @@ function fakeYemot() {
       const path = u.searchParams.get('path').replace(/^ivr2:/, '');
       return files.has(path) ? new Response(files.get(path), { headers: { 'Content-Type': 'audio/wav' } }) : new Response(JSON.stringify({ responseStatus: 'ERROR', message: 'not found' }), { headers: { 'Content-Type': 'application/json' } });
     }
-    if (action === 'FileAction') { files.delete(u.searchParams.get('what').replace(/^ivr2:/, '')); return new Response('{"responseStatus":"OK"}'); }
+    if (action === 'FileAction') { const w = u.searchParams.get('what').replace(/^ivr2:/, ''); if (!files.delete(w)) return new Response('{"responseStatus":"Exception","message":"file not found"}'); return new Response('{"responseStatus":"OK"}'); }
     if (action === 'GetIVR2Dir') {
       const rel = u.searchParams.get('path').replace(/^\/+|\/+$/g, '');
       const dir = rel ? `/${rel}/` : '/';
@@ -2340,6 +2340,20 @@ test('deleting a file: only a file, only after confirmation, and a copy is kept 
   const lib = await env.DB.prepare(`SELECT * FROM ai_library WHERE id = ?`).bind(Number(done.backup[0].slice(4))).first();
   assert.equal(lib.origin, 'backup');
   assert.ok(y.files.has(`${lib.path}.wav`)); // the copy is in our own system
+  // Yemot lists the same file twice (files and messages): one copy, one delete, and it is told as deleted
+  y.files.set('/2/M0000.wav', y.files.get('/3/000.wav'));
+  const twice = async (url, init) => {
+    const r = await y.fetchImpl(url, init);
+    if (!String(url).includes('GetIVR2Dir')) return r;
+    const d = await r.clone().json().catch(() => null);
+    if (!d || !Array.isArray(d.messages)) return r;
+    return new Response(JSON.stringify({ ...d, files: [...(d.files || []), ...d.messages] }), { headers: { 'content-type': 'application/json' } });
+  };
+  const t2 = fileTools(env, { system, phone: '0501110000', via: 'phone', who: '0501110000', fetchImpl: twice });
+  const again = await t2.run('delete_file', { folder: '2', name: 'M0000', confirmed: true });
+  assert.equal(again.deleted, true);
+  assert.equal(again.backup.length, 1);
+  assert.ok(!y.files.has('/2/M0000.wav'));
 });
 
 test('the background tab: every job with its technical details, tokens hidden; a failed job runs again', async () => {

@@ -423,7 +423,8 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         const blocked = blockedBy(rulesOfSystem(sys), folder, file);
         if (blocked) throw new Error(`לא נמחק: ${blocked}`);
         const info = await folderInfo(sys.token, folder, fetchImpl);
-        const hit = [...info.files, ...info.messages].filter((f) => f.base.toLowerCase() === file.toLowerCase() && /\.(wav|mp3|tts)$/i.test(f.name));
+        // Yemot may list the same file under both files and messages: each file once
+        const hit = [...info.files, ...info.messages].filter((f, i, a) => f.base.toLowerCase() === file.toLowerCase() && /\.(wav|mp3|tts)$/i.test(f.name) && a.findIndex((g) => g.name.toLowerCase() === f.name.toLowerCase()) === i);
         if (!hit.length) return { deleted: false, system: sys.name, folder: `/${folder}`, note: `אין בשלוחה /${folder} קובץ בשם ${file}. בדוק את השם (list_folder), ואל תמחק שום דבר אחר במקומו` };
         const target = hit.map((f) => `/${fullPath(folder, f.name)}`);
         const what = isSystemMessage(file) ? (/^M0000$/i.test(file) ? 'הפתיח של השלוחה' : 'הודעת מערכת של השלוחה') : 'קובץ בשלוחה';
@@ -444,7 +445,12 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
           }
         }
         if (kept.some((k) => !k)) throw new Error('העותק לא נשמר, ולכן לא נמחק');
-        for (const t of target) await deleteFile(sys.token, t, fetchImpl);
+        try { for (const t of target) await deleteFile(sys.token, t, fetchImpl); }
+        catch (e) {
+          // a refusal is believed only if the file is really still there (a file already gone is deleted)
+          const after = await folderInfo(sys.token, folder, fetchImpl).catch(() => null);
+          if (!after || [...after.files, ...after.messages].some((f) => f.base.toLowerCase() === file.toLowerCase() && /\.(wav|mp3|tts)$/i.test(f.name))) throw e;
+        }
         await sysLog(env, { system: sys, kind: 'delete', detail: `${target.join(', ')} (גיבוי ${kept.map((k) => `lib:${k}`).join(', ')})`, via, who });
         return { deleted: true, system: sys.name, files: target, backup: kept.map((k) => `lib:${k}`), note: 'אמור שהקובץ נמחק ושיש עותק בחומרים (אפשר להחזיר אותו בבקשה)' };
       }
