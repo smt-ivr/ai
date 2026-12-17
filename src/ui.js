@@ -214,6 +214,8 @@ dialog.wide{width:min(940px,calc(100vw - 24px))}
 .msg-h{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-bottom:6px}
 .msg-q{font-weight:600;white-space:pre-wrap}
 .msg-a{color:var(--ink-2);white-space:pre-wrap;margin-top:4px}
+/* long words and addresses (a link in an error) wrap inside their box, and never widen the page on a phone */
+.msg,.msg-a,.msg-q,.msg-h,.card-b,.note-box,.small,td,th{overflow-wrap:anywhere;word-break:break-word;min-width:0}
 .msg-a.err{color:var(--danger)}
 .player{top:auto;right:auto;height:auto;margin:0;overflow:visible;color:inherit;position:fixed;bottom:14px;left:50%;transform:translateX(-50%);width:min(760px,calc(100vw - 20px));background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-lg);padding:10px 14px;z-index:40;display:flex;flex-direction:column;gap:6px}
 .player-top{display:flex;align-items:center;gap:8px;min-width:0}
@@ -987,6 +989,14 @@ const JOB_KIND = { audio_job: 'עריכת שמע', music: 'יצירת מוזיק
 const JOB_RUNNER = { queue: 'תור (Queue)', after: 'אחרי התשובה (waitUntil)', inline: 'בתוך הבקשה' };
 const JOB_TOLD = { ring: 'צלצול שביקש', line: 'נאמר לו בשיחה', tzintuk: 'צינתוק', next: 'בשיחה הבאה' };
 const dur = (sec) => sec == null ? '' : sec < 60 ? Math.round(sec) + ' שנ׳' : sec < 3600 ? Math.floor(sec / 60) + ' דק׳ ' + Math.round(sec % 60) + ' שנ׳' : Math.floor(sec / 3600) + ' שע׳ ' + Math.floor((sec % 3600) / 60) + ' דק׳';
+/** A text with web addresses, for the page: each address shown short (its site), the full one on hover. */
+function shortLinks(t) {
+  return esc(t).replace(/https?:\/\/[^\s|()<>]+/g, (u) => {
+    let host = u;
+    try { host = new URL(u.replace(/&amp;/g, '&')).hostname.replace(/^www\./, ''); } catch (e) { /* not an address */ }
+    return '<span dir="ltr" title="' + u + '" style="text-decoration:underline dotted">' + host + (u.length > host.length + 12 ? '/…' : '') + '</span>';
+  });
+}
 async function viewJobs() {
   const r = await api('bg');
   const main = $('#main');
@@ -1005,8 +1015,8 @@ async function viewJobs() {
       (j.phone ? '<button class="link" data-phone="' + esc(j.phone) + '">' + phoneLabel(j.phone, j.who) + '</button>' : '') + '<span>' + fmtDate(j.at) + '</span>' + (took != null ? '<span class="chip">' + dur(took) + '</span>' : '') +
       (j.attempts > 1 ? '<span class="chip gold">' + j.attempts + ' ניסיונות</span>' : '') + '</div>' +
       (j.what ? '<div class="msg-q">' + esc(j.what) + '</div>' : '') +
-      (j.summary ? '<div class="msg-a' + (j.status === 'error' ? ' err' : '') + '">' + esc(j.summary) + '</div>' : '') +
-      (j.last_error && j.status !== 'done' && j.last_error !== j.summary ? '<div class="small" style="color:var(--danger)">תקלה אחרונה: ' + esc(j.last_error) + '</div>' : '') +
+      (j.summary ? '<div class="msg-a' + (j.status === 'error' ? ' err' : '') + '">' + shortLinks(j.summary) + '</div>' : '') +
+      (j.last_error && j.status !== 'done' && j.last_error !== j.summary ? '<div class="small" style="color:var(--danger)">תקלה אחרונה: ' + shortLinks(j.last_error) + '</div>' : '') +
       '<details style="margin-top:6px"><summary class="small muted" style="cursor:pointer">פרטים טכניים</summary><div class="table-wrap"><table class="small"><tbody>' + tech + '</tbody></table></div>' +
       '<pre dir="ltr" style="white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:260px;overflow:auto;background:var(--soft,#f4f4f4);padding:8px;border-radius:8px">' + esc(JSON.stringify(j.payload, null, 2)) + '</pre></details>' +
       '<div class="row" style="gap:6px;margin-top:6px">' + (j.status !== 'done' ? '<button class="btn ghost sm" data-jretry="' + j.id + '">' + ic('reset') + ' להריץ שוב</button>' : '') +
