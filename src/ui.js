@@ -306,7 +306,7 @@ textarea{width:100%;resize:vertical;line-height:1.6}
     } catch (e) { /* nothing more to do */ }
   }
   window.onerror = function (msg, src, line, col, err) { report(msg + ' (' + line + ':' + col + ')' + (err && err.stack ? '\n' + String(err.stack).slice(0, 600) : ''), true); };
-  window.addEventListener('unhandledrejection', function (e) { var r = e && e.reason; report('Promise: ' + (r && (r.stack || r.message) || r), false); });
+  window.addEventListener('unhandledrejection', function (e) { var r = e && e.reason; if (r && r.stale) { if (e.preventDefault) e.preventDefault(); return; } report('Promise: ' + (r && (r.stack || r.message) || r), false); });
 })();
 </script>
 <script>
@@ -402,17 +402,24 @@ function toast(msg, bad) {
 }
 // a fault of the page itself (not a message from the server): said plainly, and sent to the server log with its place in the code
 const fail = (err) => {
+  if (err && err.stale) return; // a load of a screen that was left: nothing to say
   const bug = err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError;
   if (!bug) return toast((err && err.message) || String(err), true);
   toast('תקלה בממשק (נרשמה אצלנו). נסו שוב, ואם חוזר: רעננו את הדף', true);
   try { fetch(API + 'client-error', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ m: String(err.message) + '\n' + String(err.stack || '').slice(0, 900), ua: navigator.userAgent, at: location.hash + ' · ' + (document.querySelector('dialog[open]') ? 'dialog open' : '') }) }); } catch (e) { /* nothing more */ }
 };
 
-async function api(path, { method = 'GET', body } = {}) {
+// every move to another tab or section gets a new number: a page load that comes back after the move is
+// dropped quietly (it would draw into a screen that is no longer there). Actions (not GET) always finish.
+let viewGen = 0;
+class Stale extends Error { constructor() { super('stale'); this.stale = true; } }
+async function api(path, { method = 'GET', body, keep = false } = {}) {
+  const gen = viewGen;
   const res = await fetch(API + path, { method, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const data = (res.headers.get('Content-Type') || '').includes('json') ? await res.json() : await res.text();
   if (res.status === 401 && path !== 'login' && path !== 'password') { logout(); throw new Error(data.error || 'יש להתחבר מחדש'); }
   if (!res.ok) throw new Error(data.error || 'שגיאה');
+  if (method === 'GET' && !keep && gen !== viewGen && !document.querySelector('dialog[open]')) throw new Stale();
   return data;
 }
 
@@ -468,6 +475,7 @@ function hashOf() {
 }
 /** Writes the current place into the address: a new history entry when the place changed, else replaced. */
 function syncHash() {
+  viewGen++;
   const h = hashOf();
   if (location.hash === h) return;
   const page = (x) => x.replace(/\?.*$/, '');
@@ -574,7 +582,7 @@ function render() {
 /** The counters in the menu: open reports, failed tzintukim, blocked addresses. */
 async function refreshCounts() {
   try {
-    const c = await api('counts?seen_messages=' + (store.get('seen_messages') || 0) + '&seen_tzintuk=' + (store.get('seen_tzintuk') || 0));
+    const c = await api('counts?seen_messages=' + (store.get('seen_messages') || 0) + '&seen_tzintuk=' + (store.get('seen_tzintuk') || 0), { keep: true });
     const set = (k, n, soft) => { const el = $('[data-count="' + k + '"]'); if (!el) return; el.hidden = !n; el.textContent = n > 99 ? '99+' : n; el.classList.toggle('soft', !!soft); };
     set('reports', c.reports_open);
     set('tzintuk', c.tz_failed);
@@ -590,7 +598,7 @@ async function refreshCounts() {
 
 function showTab(tab, fromAddress) {
   if (!TABS.some((t) => t[0] === tab)) tab = 'home';
-  state.tab = tab; store.set('ai_tab', tab);
+  state.tab = tab; store.set('ai_tab', tab); viewGen++;
   // opening the tab marks its faults as seen: the counter goes away until a new one comes
   if (tab === 'messages' || tab === 'tzintuk') { store.set('seen_' + tab, String(Math.floor(Date.now() / 1000))); const el = $('[data-count="' + tab + '"]'); if (el) el.hidden = true; }
   $$('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
@@ -746,7 +754,7 @@ let updSkip = '';
 async function checkUpdate() {
   if (!PAGE_BUILD || PAGE_BUILD.indexOf('PAGE_BUILD') >= 0 || !token) return;
   let v;
-  try { v = await api('version'); } catch (e) { return; }
+  try { v = await api('version', { keep: true }); } catch (e) { return; }
   if (!v.id || v.id === PAGE_BUILD || v.id === updSkip || $('#updBar')) return;
   const bar = document.createElement('div');
   bar.id = 'updBar';
@@ -766,7 +774,7 @@ async function showVersion() {
   const when = (ms) => ms ? new Date(ms).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'לא ידוע';
   const ago = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'עכשיו' : m < 60 ? 'לפני ' + m + ' דק׳' : m < 1440 ? 'לפני ' + Math.round(m / 60) + ' שע׳' : 'לפני ' + Math.round(m / 1440) + ' ימים'; };
   try {
-    const v = await api('version');
+    const v = await api('version', { keep: true });
     const fresh = v.deployed_at && Date.now() - v.deployed_at < 3600000;
     b.className = 'ver' + (fresh ? ' fresh' : '');
     b.innerHTML = ic('spark') + '<b>גרסה ' + (v.number || '?') + '</b><span>· פורסמה ' + (v.deployed_at ? when(v.deployed_at) + ' · ' + ago(v.deployed_at) : 'לא ידוע') + '</span>';
@@ -788,7 +796,7 @@ function liveLoop() {
     if (run !== liveRun || !card) return; // another page, or drawn again
     if (!document.hidden) {
       try {
-        const r = await api('live');
+        const r = await api('live', { keep: true });
         if (run !== liveRun || !$('#liveCard')) return;
         $('#liveN').textContent = r.count;
         $('#liveT').textContent = 'מתעדכן כל שנייה · ' + new Date(r.at).toLocaleTimeString('he-IL') + (r.other ? ' · ' + r.other + ' בשלוחות אחרות (לא מוצגים)' : '');
