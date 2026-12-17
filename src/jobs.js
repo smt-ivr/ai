@@ -44,6 +44,14 @@ async function doWork(env, row, p, fetchImpl) {
       throw e;
     }
   }
+  if (row.kind === 'describe') {
+    // a long recording checked in parts; the result is kept as a text material, the caller is told its number
+    const { source: audioOf, describeLong, addMaterial } = await import('./files.js');
+    const ctx = { ...p.ctx, createdDrafts: [], attachments: [], fetchImpl };
+    const r = await describeLong(env, await audioOf(env, ctx, p.source), p.request, fetchImpl);
+    const id = await addMaterial(env, { phone: row.phone, kind: 'text', name: `${p.request ? 'בדיקה' : 'תמלול'} של ${p.source}`, note: p.request ? `הבקשה: ${p.request}`.slice(0, 500) : `${Math.round(r.seconds / 60)} דקות, עם הזמנים בשניות`, text: r.text, origin: 'phone', folder: 'תמלולים' });
+    return `הבדיקה של ${p.source} (${Math.round(r.seconds / 60)} דק׳) הסתיימה ונשמרה בחומרים lib:${id}. התחלה: ${r.text.slice(0, 300)}… (הכל: read_material ${id})`;
+  }
   if (row.kind === 'music') {
     const { makeMusic } = await import('./gemini.js');
     const { REC_FOLDER, upload, yemotToken } = await import('./yemot.js');

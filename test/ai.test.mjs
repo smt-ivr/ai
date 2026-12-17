@@ -2597,3 +2597,39 @@ test('materials are kept in folders: a default by kind, chosen on save, moved, a
   assert.deepEqual(rows.map((m) => m.folder).sort(), ['ארכיון', 'שירים לחתונה']);
   assert.equal((await fns.run('organize_materials', { action: 'rename', from: 'אין כזו', folder: 'x' })).error, 'אין תיקייה בשם "אין כזו"');
 });
+
+test('a long recording is checked in parts with the whole file times; in a call it runs in the background and is kept as a material; YouTube and site sounds are not songs', async () => {
+  globalThis.__wav = await import('../src/wav.js');
+  const { env } = await setup();
+  const y = fakeYemot();
+  const { encodeWav } = globalThis.__wav;
+  y.files.set('/6/010.wav', encodeWav(new Int16Array(1000 * 616).fill(500), 1000)); // 10:16
+  let asked = 0;
+  const f = async (url, opts) => {
+    if (String(url).includes('generativelanguage')) { asked++; return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '[1.5-3] שלום לכולם' }] } }] }), { headers: { 'Content-Type': 'application/json' } }); }
+    return y.fetchImpl(url, opts);
+  };
+  await putSetting(env, 'yemot_token', '0770000000:pw');
+  const system = { id: 1, name: 'בויקום', token: '0770000000:pw', rules: '{}' };
+  const { describeLong, source } = await import('../src/files.js');
+  const whole = await describeLong(env, await source(env, { system, fetchImpl: f }, 'ext:6/010'), '', f);
+  assert.equal(whole.seconds, 616);
+  assert.equal(asked, 2); // two parts of up to 8 minutes
+  assert.match(whole.text, /\[481\.5-483\]/); // the second part's times are of the whole file
+  // in a call: in the background, and the result is a text material
+  const waits = [];
+  const inCall = callFunctions(env, { cfg: { webSearch: false, musicEnabled: false }, phone: '0507771111', system, callId: 'c1', ctx: { waitUntil: (p) => waits.push(p) }, fetchImpl: f });
+  const r = await inCall.run('describe_file', { source: 'ext:6/010' });
+  assert.equal(r.started, true);
+  await Promise.all(waits);
+  const kept = await env.DB.prepare(`SELECT * FROM ai_library WHERE phone = '0507771111' ORDER BY id DESC`).first();
+  assert.equal(kept.folder, 'תמלולים');
+  assert.match(kept.text, /חלק 2/);
+  const bg = await env.DB.prepare(`SELECT status, summary FROM ai_bg WHERE kind = 'describe'`).first();
+  assert.equal(bg.status, 'done');
+  assert.match(bg.summary, new RegExp(`lib:${kept.id}`));
+  // YouTube: told at once to look elsewhere; a page's own sounds are not songs
+  const S = await import('../src/songs.js');
+  await assert.rejects(S.locateSong(env, 'https://www.youtube.com/watch?v=abc', { fetchImpl: f }), /יוטיוב/);
+  assert.deepEqual(S.audioLinks('<a href="https://www.gstatic.com/x/failure.mp3"></a><a href="/sounds/success.mp3"></a><a href="/songs/song.mp3"></a>', 'https://example.com/'), ['https://example.com/songs/song.mp3']);
+});

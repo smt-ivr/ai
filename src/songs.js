@@ -155,9 +155,18 @@ export const isSong = (r) => isAudio(r) || (isVideo(r) && (r.bytes?.length || 0)
 const blocked = (e) => [401, 403, 429, 503].includes(e?.status) || /challenge|cloudflare|captcha/i.test(String(e?.message || ''));
 
 /** The audio files a page links to or embeds, the likely ones first. */
+/** A sound of the site itself (a click, a beep, Google's own sounds), never a song. */
+export const siteSound = (u) => {
+  try {
+    const x = new URL(u);
+    return /(^|\.)(gstatic\.com|ytimg\.com)$/i.test(x.hostname) || /(^|\/)(failure|success|open|no_input|click|beep|ding|notification|error|alert|ping|tick)\.(mp3|ogg|wav|m4a)$/i.test(x.pathname);
+  } catch { return false; }
+};
+/** YouTube gives no audio file to plain requests (its streams are locked): such a song is looked for elsewhere. */
+export const isYouTube = (u) => { try { return /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(new URL(u).hostname); } catch { return false; } };
 export function audioLinks(html, base) {
   const found = new Set();
-  const add = (u) => { try { const x = new URL(u.replace(/&amp;/g, '&'), base).href; if (/^https?:/.test(x)) found.add(x); } catch { /* not a link */ } };
+  const add = (u) => { try { const x = new URL(u.replace(/&amp;/g, '&'), base).href; if (/^https?:/.test(x) && !siteSound(x)) found.add(x); } catch { /* not a link */ } };
   for (const m of html.matchAll(/<(?:audio|source)\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) add(m[1]);
   for (const m of html.matchAll(/\b(?:href|src|data-src|data-url|data-file|data-audio|content)\s*=\s*["']([^"']+)["']/gi)) if (AUDIO_EXT.test(m[1])) add(m[1]);
   for (const m of html.matchAll(/https?:\\?\/\\?\/[^"'\s<>]+?\.(?:mp3|m4a|ogg|wav)\b[^"'\s<>]*/gi)) add(m[0].replace(/\\\//g, '/'));
@@ -226,6 +235,7 @@ async function browserFile(env, url) {
  */
 export async function locateSong(env, url, { pick = 0, find = '', browser = true, fetchImpl = fetch } = {}) {
   if (!/^https?:\/\//i.test(String(url || ''))) throw new Error('צריך כתובת מלאה (https://...)');
+  if (isYouTube(url)) throw new Error('מיוטיוב אי אפשר להוריד (הוא לא נותן קובץ שמע). חפש את אותו שיר באתרים אחרים (find_song search) והורד משם, ואל תנסה שוב ביוטיוב');
   const d = driveLink(url);
   if (d?.kind === 'file') return { from: driveFileUrl(d.id), drive: d.id };
   if (d?.kind === 'folder') {

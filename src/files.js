@@ -431,6 +431,25 @@ export async function keepAudio(env, ctx, audio, { name, note = '', origin, phon
 export const recentTakes = (env, phone, limit = 5) => all(env, `SELECT id, at, call_id, text FROM ai_takes WHERE phone = ? ORDER BY id DESC LIMIT ?`, phone, limit);
 
 /**
+ * What is said in a recording of any length: up to 8 minutes at a time (one AI request each), with the times of
+ * every part moved to the whole recording's times, so an edit by them cuts at the right place.
+ */
+export const DESCRIBE_PART = 480;
+export async function describeLong(env, audio, request = '', fetchImpl = fetch) {
+  const [key, cfg] = await Promise.all([geminiKey(env), getConfig(env)]);
+  const total = seconds(audio), step = DESCRIBE_PART * audio.rate;
+  const parts = [];
+  for (let at = 0, n = 1; at < audio.samples.length; at += step, n++) {
+    const piece = audio.samples.subarray(at, Math.min(audio.samples.length, at + step));
+    if (piece.length < audio.rate) break; // under a second left: nothing to say
+    const off = at / audio.rate;
+    let text = await describeAudio({ key, cfg, wavBase64: base64(encodeWav(piece, audio.rate)), request, fetchImpl });
+    if (off) text = text.replace(/\[(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\]/g, (m, a, b) => `[${Math.round((+a + off) * 10) / 10}-${Math.round((+b + off) * 10) / 10}]`);
+    parts.push(total > DESCRIBE_PART ? `חלק ${n} (משנייה ${Math.round(off)}):\n${text}` : text);
+  }
+  return { seconds: Math.round(total), text: parts.join('\n\n') };
+}
+/**
  * What was said in a take, kept with it: the AI knows the content of the recording without guessing
  * (it hears only what the caller says to it, never the take itself).
  */

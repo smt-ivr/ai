@@ -5,7 +5,7 @@ import { cleanConfig, geminiKey, listOf } from './data.js';
 import { describeAudio, readUrl, searchSongs, searchWeb, VOICES } from './gemini.js';
 import { browse, secretsOf } from './web.js';
 import { browserStep, hasBrowser } from './browser.js';
-import { addMaterial, folderOf, getMaterial, keepAudio, libFolder, listMaterials, materialFolders } from './files.js';
+import { addMaterial, describeLong, folderOf, getMaterial, keepAudio, libFolder, listMaterials, materialFolders } from './files.js';
 import { logIssue, underRoot, argsUnderRoot, checkRefs, cleanFolder, isLong, logFailedJob, MAX_PLAY, playableFile, recentJobs, runJob, source as audioOf, sysLog, downloadWebAudio } from './files.js';
 import { answerReport, closeReport, myReports, report, reportsForAdmin, sendMail, cardHtml } from './reports.js';
 import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
@@ -216,6 +216,7 @@ export const FILE_NOTE = [
   `שינויי קול מוכנים (voice): ${Object.entries(VOICE_PRESETS).map(([k, v]) => `${k} ${v}`).join(', ')}.`,
   'הקראה: מקור say:<טקסט> הופך טקסט לדיבור בקול של ה-AI (בחירת קול: tts_voice), וגם lib:<מספר> של חומר טקסט מוקרא. כך אפשר להכין הודעה מוקראת, או להוסיף משפט מוקרא לפני הקלטה. לפני הטקסט אפשר לכתוב סגנון, למשל "בשמחה ובקצב איטי:". הראה למשתמש את הנוסח לפני שמכינים.',
   'describe_file: מה נאמר בקובץ, משפט בכל שורה עם הזמנים שלו. לפני כל עריכה לפי תוכן ("תוריד את מה שאמרתי בסוף", "תוריד את הקולות שלא צריך", "כל משפט שני בקול אחר") הפעל קודם describe_file, ואז ערוך לפי הזמנים המדויקים (remove / parts עם from-to). אל תנחש מה נאמר, ואל תשתמש בקיצוץ שקט כדי להוריד דיבור. אחרי העריכה אמור בדיוק מה הוצא ומה שונה.',
+  'אורך: describe_file בודק קובץ בכל אורך (ארוך נבדק בחלקים, והזמנים הם של הקובץ כולו). לעולם אל תאמר שיש הגבלה של עשר דקות, ואל תחתוך או תחלק קובץ רק כדי לבדוק אותו. בשיחה, קובץ של יותר מ-4 דקות נבדק ברקע: אמור שהבדיקה רצה ושתעדכן, והמשך לדבר; כשתגיע הודעה שהסתיימה, קרא את התוצאה (read_material) והמשך משם.',
   'שיחה של כמה אנשים מהקלטה אחת: כשאדם הקליט לבד כמה תפקידים, הפעל describe_file, חלק את המשפטים לתפקידים לפי התוכן (שאלה ותשובה, מה שהמשתמש אמר), אמור למשתמש את החלוקה וקבל אישור, ואז audio_job עם parts: לכל משפט from-to והקול של התפקיד שלו (למשל deep לאחד, high לשני, child לשלישי). אפשר גם להקליט כל תפקיד בנפרד ולחבר עם sources.',
   'השלוחה חייבת להיות קיימת: אם audio_job אומר שהשלוחה לא קיימת, אל תנחש ואל תיצור לבד. שאל את המשתמש לאיזו שלוחה התכוון, ורק כשהוא אומר במפורש שרוצים שלוחה חדשה הפעל עם new_folder=true. מספר כמו "ארבע אחת" הוא 41.',
   'מספרי הקלטות, טיוטות וחומרים: השתמש רק במספר שמופיע ברשימות שקיבלת, לעולם אל תנחש מספר. להקלטה האחרונה של המתקשר אפשר take:last.',
@@ -348,7 +349,7 @@ export const FILE_DECLARATIONS = [
     name: 'organize_materials', description: 'סידור החומרים של הלקוח בתיקיות: move מעביר כמה חומרים יחד לתיקייה (קיימת או חדשה); rename משנה שם של תיקייה (כל החומרים שבה עוברים לשם החדש). תיקייה נעלמת כשאין בה חומרים. לא מוחק שום חומר.',
     parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['move', 'rename'] }, ids: { type: 'ARRAY', items: { type: 'INTEGER' }, description: 'ל-move: מספרי החומרים' }, from: { type: 'STRING', description: 'ל-rename: השם הנוכחי של התיקייה' }, folder: { type: 'STRING', description: 'התיקייה החדשה (ל-move: היעד; ל-rename: השם החדש)' } }, required: ['action', 'folder'] },
   },
-  { name: 'describe_file', description: 'מה נאמר בקובץ שמע: תמלול, סיכום, או תשובה לשאלה עליו.', parameters: { type: 'OBJECT', properties: { source: { type: 'STRING', description: 'המקור, כמו ב-audio_job (ext:3/000, take:5, lib:2 …)' }, request: { type: 'STRING', description: 'מה לבדוק (לא חובה; ריק = תמלול מלא)' }, system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' } }, required: ['source'] } },
+  { name: 'describe_file', description: 'מה נאמר בקובץ שמע: תמלול, סיכום, או תשובה לשאלה עליו.', parameters: { type: 'OBJECT', properties: { source: { type: 'STRING', description: 'המקור, כמו ב-audio_job (ext:3/000, take:5, lib:2 …)' }, request: { type: 'STRING', description: 'מה לבדוק (לא חובה; ריק = תמלול מלא)' }, background: { type: 'BOOLEAN', description: 'true = ברקע, והשיחה ממשיכה. קובץ של יותר מ-4 דקות נבדק ברקע ממילא' }, system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' } }, required: ['source'] } },
   {
     name: 'create_form', description: 'הקמת שלוחת טופס במערכת של הלקוח (למשל הרשמה להסעה, בקשה, הצבעה): שלוחת API שמשמיעה שאלות לפי הסדר, שומרת את התשובות ונותנת מספר אישור. רק בשלוחה חדשה ופנויה, ורק אחרי אישור.',
     parameters: { type: 'OBJECT', properties: {
@@ -720,15 +721,17 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
       }
       if (name === 'describe_file') {
         const a = await audioOf(env, ctx, args.source);
-        if (lengthOf(a) > 600) throw new Error('הקובץ ארוך מעשר דקות: אפשר לבדוק רק חלק ממנו');
-        let text;
-        try {
-          text = await describeAudio({ key: await geminiKey(env), cfg: await getConfig(env), wavBase64: base64(encodeWav(a.samples, a.rate)), request: args.request || '', fetchImpl });
-        } catch (e) {
+        // in a call: a long file (or when asked) is checked in the background, and the call goes on
+        if ((args.background === true || lengthOf(a) > 240) && via === 'phone' && (env.JOBS || waitCtx?.waitUntil)) {
+          const { system: s, admin: ad, phone: ph, via: v, who: w } = ctx;
+          await startBackground(env, waitCtx && { waitUntil: (x) => waitCtx.waitUntil(x), fetchImpl }, { kind: 'describe', phone: who, callId, what: `בדיקת ${args.source} (${Math.round(lengthOf(a) / 60)} דק׳)`, payload: { source: args.source, request: args.request || '', ctx: { system: s, admin: ad, phone: ph, via: v, who: w } } });
+          return { started: true, seconds: Math.round(lengthOf(a)), ...(await whenDone(who)), note2: 'הבדיקה רצה ברקע (קובץ ארוך נבדק בחלקים, בלי הגבלת אורך). כשתסתיים התוצאה תישמר בחומרים, ותקבל הודעה עם המספר שלה (read_material)' };
+        }
+        try { return await describeLong(env, a, args.request || '', fetchImpl); }
+        catch (e) {
           await logIssue(env, { phone: phone || who, kind: 'describe', detail: `${args.source}: ${String(e?.message || e).slice(0, 200)}` });
           throw e;
         }
-        return { seconds: Math.round(lengthOf(a)), text };
       }
       if (name === 'audio_job') {
         await checkRefs(env, ctx, args); // a wrong number is told now, not after a minute in the background
@@ -760,6 +763,9 @@ export const priorityNote = (instructions) => (String(instructions || '').trim()
 
 export const CALL_NOTE = [
   'לעולם אל תאמר שביצעת פעולה (מחיקה, העלאה, שינוי, שליחה) אם לא הפעלת כלי שביצע אותה בפועל. אם אין לך כלי לזה, אמור שאין לך אפשרות.',
+  'לעולם אל תאמר "אני עובד על זה", "מחבר עכשיו", "אעדכן אותך כשמוכן" או "זה בהכנה", אלא אם כלי החזיר עכשיו started או downloading (עבודה שרצה ברקע). אין עבודה שממשיכה לבד אחרי התשובה שלך: מה שצריך לעשות, עשה עכשיו בכלים, באותה תשובה (כמה קריאות ברצף אם צריך), ורק אז ענה. כשהוא שואל "זה מוכן?", בדוק (job_status, ring_me_when_ready או הטיוטות) ואמור את האמת.',
+  'ברקע (השיחה ממשיכה, וכשמסתיים הוא מקבל הודעה או צינתוק): עריכת שמע (audio_job, ועבודה כבדה עוברת לרקע ממילא), בדיקת קובץ ארוך (describe_file), הורדת שיר (find_song) ויצירת מוזיקה. כשהוא מבקש "ברקע", שלח background=true. לעולם אל תאמר שרק מוזיקה יכולה לרוץ ברקע.',
+  'כשהוא אישר ("כן", "תוריד") או חוזר שוב על אותה בקשה, בצע מיד ואל תשאל שוב. חזרה על אותו משפט פירושה שלא ביצעת מה שביקש.',
   'יש לך כלים:',
   'read_url: קריאת דף אינטרנט ציבורי בכתובת שהמתקשר אמר (למשל "תיכנס ל-ynet ותגיד מה הכותרות"). כתובת שנאמרה במילים המר לכתובת רגילה.',
   'web_search: חיפוש ברשת. השתמש בו בכל שאלה שצריך בשבילה מידע עדכני או מידע שאינך בטוח בו: מזג אוויר ותחזית, חדשות, זמנים, שעות פתיחה, מחירים, תוצאות, אירועים, כתובות וטלפונים של עסקים. אל תאמר שאין לך גישה לאינטרנט.',
