@@ -710,7 +710,8 @@ test('wav: parse and encode, trim, split at quiet moments, background music unde
   const music = { rate: 16000, samples: new Int16Array(16000).fill(10000) }; // 1 second, looped
   const mixed = mixMusic(a, music, { volume: 20, intro: 2, outro: 1, fade: 0.5 });
   assert.equal(seconds(mixed), 28);
-  assert.ok(Math.abs(mixed.samples[Math.round(1.5 * rate)] - 2000) < 60); // music alone in the intro, at 20%
+  assert.ok(Math.abs(mixed.samples[Math.round(1.5 * rate)] - 8000) < 100); // music alone in the intro: loud (80%)
+  assert.ok(Math.abs(mixMusic(a, music, { volume: 20, intro: 2, intro_volume: 20, fade: 0.5 }).samples[Math.round(1.5 * rate)] - 2000) < 60); // or as asked
   const loud = Math.abs(mixed.samples[Math.round(2 + 3) * rate + 7] - a.samples[3 * rate + 7]);
   assert.ok(loud < 2000, 'quieter under speech'); // ducked
   // mu-law WAV (format 7) is read too
@@ -1036,6 +1037,10 @@ test('effects: echo and reverb on a range; background music: no sung song unless
   assert.equal((await inCall.run('audio_job', { source: 'ext:3/007', folder: '5', music: { source: 'generate:calm' } })).started, true);
   await Promise.all(waits);
   assert.match((await inCall.run('job_status', {})).jobs[0].status, /טיוטה מוכנה/);
+  // a song from a point inside it (its words), with music.start: the music before is not heard
+  const fromWords = await fns.run('audio_job', { source: 'ext:3/007', folder: '5', music: { source: 'music:2', start: 0.3, intro: 1 } });
+  assert.equal(fromWords.drafts.length, 1);
+  await assert.rejects(() => fns.run('audio_job', { source: 'ext:3/007', folder: '5', music: { source: 'music:2', start: 9999 } }), /בטווח של המוזיקה/);
   // asked to work in the background, or background music from a file: the call goes on
   assert.equal((await inCall.run('audio_job', { source: 'ext:3/007', folder: '5', volume: 120, background: true })).started, true);
   assert.equal((await inCall.run('audio_job', { source: 'ext:3/007', folder: '5', music: { source: 'music:2' } })).started, true);

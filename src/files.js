@@ -350,7 +350,15 @@ export async function runJob(env, ctx, params) {
       const id = await keepAudio(env, ctx, music, { name: `מוזיקת רקע: ${made[1].trim().slice(0, 60)}`, origin: 'music' }).catch(() => null);
       if (id) params = { ...params, music: { ...params.music, source: `lib:${id}`, made_from: params.music.source } };
     }
-    audio = mixMusic(audio, music, params.music);
+    // only a part of the music (from start to end, in the music's own seconds), e.g. a song from its words
+    const ms = Number(params.music.start) || 0, me = Number(params.music.end) || 0;
+    let bed = music;
+    if (ms > 0 || me > 0) {
+      const a0 = Math.max(0, Math.round(ms * music.rate)), a1 = me > 0 ? Math.min(music.samples.length, Math.round(me * music.rate)) : music.samples.length;
+      if (a1 - a0 < music.rate / 2) throw new Error(`בטווח של המוזיקה (${ms} עד ${me || 'הסוף'} שניות) אין כמעט כלום: המוזיקה באורך ${Math.round(seconds(music))} שניות`);
+      bed = { rate: music.rate, samples: music.samples.slice(a0, a1) };
+    }
+    audio = mixMusic(audio, bed, params.music);
   }
   if (seconds(audio) < 0.3) throw new Error('התוצאה ריקה (פחות משליש שנייה), ולכן לא הועלתה');
   const parts = params.split_every ? split(audio, params.split_every) : [audio];

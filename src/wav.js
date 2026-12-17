@@ -119,7 +119,7 @@ export function resample(a, rate) {
  * Background music under speech. volume 0..100 (of the music's own level), looped to the length, faded in and
  * out, lower while someone speaks (duck), with music alone for intro/outro seconds.
  */
-export function mixMusic(voice, musicIn, { volume = 15, fade = 2, duck = true, intro = 0, outro = 0 } = {}) {
+export function mixMusic(voice, musicIn, { volume = 15, fade = 2, duck = true, intro = 0, outro = 0, intro_volume = null, outro_volume = null } = {}) {
   const rate = voice.rate;
   const music = resample(musicIn, rate);
   if (!music.samples.length) throw new Error('קובץ המוזיקה ריק');
@@ -127,6 +127,10 @@ export function mixMusic(voice, musicIn, { volume = 15, fade = 2, duck = true, i
   const total = pre + voice.samples.length + post;
   const out = new Float32Array(total);
   const gain = Math.max(0, Math.min(100, Number(volume))) / 100;
+  // music alone (before and after the speech) is heard loud by default, and goes down smoothly when the speech starts
+  const level = (v, dflt) => Math.max(0, Math.min(100, v == null || v === '' ? dflt : Number(v))) / 100;
+  const gIn = level(intro_volume, Math.max(Number(volume) || 0, 80)), gOut = level(outro_volume, Math.max(Number(volume) || 0, 80));
+  const glide = Math.round(1.2 * rate);
   const fadeLen = Math.max(1, Math.round(Math.max(0, Number(fade) || 0) * rate));
   const { env, w } = envelope(voice, 50);
   // speaking = louder than a quiet level; the ducking factor moves smoothly between 1 and 0.35
@@ -139,7 +143,12 @@ export function mixMusic(voice, musicIn, { volume = 15, fade = 2, duck = true, i
     const speaking = duck && vi >= 0 && vi < voice.samples.length && env[Math.floor(vi / w)] > thr;
     d += ((speaking ? 0.35 : 1) - d) * 0.0015 * (8000 / rate);
     const f = Math.min(1, i / fadeLen, (total - i) / fadeLen);
-    const m = music.samples[i % music.samples.length] * gain * d * f;
+    // the level: loud alone before the speech, down to `volume` over a short glide as it starts (and back up after)
+    let g = gain;
+    if (pre && i < pre) g = gIn;
+    else if (pre && i < pre + glide) g = gIn + (gain - gIn) * ((i - pre) / glide);
+    if (post && i >= pre + voice.samples.length) { const k = Math.min(1, (i - pre - voice.samples.length) / glide); g = gain + (gOut - gain) * k; }
+    const m = music.samples[i % music.samples.length] * g * (i < pre ? 1 : d) * f;
     out[i] = (vi >= 0 && vi < voice.samples.length ? voice.samples[vi] : 0) + m;
   }
   // speech and music together may pass the top: the whole mix a little lower, so nothing is cut (no distortion)
