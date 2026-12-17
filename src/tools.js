@@ -265,6 +265,7 @@ export const FILE_DECLARATIONS = [
     parameters: {
       type: 'OBJECT',
       properties: {
+        background: { type: 'BOOLEAN', description: 'true = לעבוד ברקע, והשיחה ממשיכה (כשתסתיים הוא יקבל הודעה או צינתוק). חובה כשהמתקשר מבקש "ברקע" / "תודיע לי כשמוכן", ומומלץ בכל עבודה כבדה (כמה קבצים, שיר שלם, מוזיקת רקע, ניקוי רעשים)' },
         source: { type: 'STRING', description: 'take:<מספר> | attachment:<מספר> | draft:<מספר> | ext:<שלוחה>/<קובץ> | music:<מספר> | lib:<מספר> | say:<טקסט להקראה>' },
         sources: { type: 'ARRAY', items: { type: 'STRING' }, description: 'קבצים נוספים לחבר אחרי source, לפי הסדר (למשל משפט בהתחלה: source=המשפט, sources=[ההודעה])' },
         gap: { type: 'NUMBER', description: 'בחיבור: שניות של שקט בין הקבצים (ברירת מחדל 0.3)' },
@@ -732,7 +733,10 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
       if (name === 'audio_job') {
         await checkRefs(env, ctx, args); // a wrong number is told now, not after a minute in the background
         // music made for the job takes about a minute: in a call it runs after the reply
-        if (isLong(args) && via === 'phone' && (env.JOBS || waitCtx?.waitUntil)) {
+        // in the background: when asked, or a heavy job (it would hold the call, and a call's tool time is short)
+        const heavy = isLong(args) || args.background === true || !!args.music || !!args.clean || (Array.isArray(args.sources) && args.sources.length > 1) || !!args.split_every || !!args.parts;
+        if (heavy && via === 'phone' && (env.JOBS || waitCtx?.waitUntil)) {
+          const { background: _b, ...rest } = args; args = rest;
           // in the background (the queue): the call goes on; when it ends the caller is told (src/jobs.js)
           const { system: s, admin: a, phone: ph, via: v, who: w } = ctx;
           await startBackground(env, waitCtx && { waitUntil: (x) => waitCtx.waitUntil(x), fetchImpl }, { kind: 'audio_job', phone: who, callId, what: `עבודה לשלוחה ${args.folder ?? ''}`, payload: { args, ctx: { system: s, admin: a, phone: ph, via: v, who: w } } });

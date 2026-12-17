@@ -1036,6 +1036,12 @@ test('effects: echo and reverb on a range; background music: no sung song unless
   assert.equal((await inCall.run('audio_job', { source: 'ext:3/007', folder: '5', music: { source: 'generate:calm' } })).started, true);
   await Promise.all(waits);
   assert.match((await inCall.run('job_status', {})).jobs[0].status, /טיוטה מוכנה/);
+  // asked to work in the background, or background music from a file: the call goes on
+  assert.equal((await inCall.run('audio_job', { source: 'ext:3/007', folder: '5', volume: 120, background: true })).started, true);
+  assert.equal((await inCall.run('audio_job', { source: 'ext:3/007', folder: '5', music: { source: 'music:2' } })).started, true);
+  await Promise.all(waits);
+  // a quick job not asked for the background is done at once
+  assert.equal((await inCall.run('audio_job', { source: 'ext:3/007', folder: '5', volume: 120 })).done, true);
 });
 
 test('e-mail uploads: a plain upload goes as is (Yemot converts it); a conversion still in progress is waited for; an empty result is not uploaded', async () => {
@@ -2366,7 +2372,18 @@ test('deleting a file: only a file, only after confirmation, and a copy is kept 
     return new Response(JSON.stringify({ ...d, files: [...(d.files || []), ...d.messages] }), { headers: { 'content-type': 'application/json' } });
   };
   const t2 = fileTools(env, { system, phone: '0501110000', via: 'phone', who: '0501110000', fetchImpl: twice });
-  const again = await t2.run('delete_file', { folder: '2', name: 'M0000', confirmed: true });
+  // as Yemot does: a recorded message under both lists, and every empty message slot too (exists: false)
+  const real = twice;
+  const slots = async (url, init) => {
+    const r = await real(url, init);
+    if (!String(url).includes('GetIVR2Dir')) return r;
+    const d = await r.clone().json().catch(() => null);
+    if (!d) return r;
+    return new Response(JSON.stringify({ ...d, messages: [...(d.messages || []), { name: 'M0004.wav', exists: false }, ...(d.messages || []).some((m) => m.name === 'M0000.wav') ? [] : [{ name: 'M0000.wav', exists: false }]] }), { headers: { 'content-type': 'application/json' } });
+  };
+  const t3 = fileTools(env, { system, phone: '0501110000', via: 'phone', who: '0501110000', fetchImpl: slots });
+  assert.equal((await t3.run('delete_file', { folder: '2', name: 'M0004', confirmed: true })).deleted, false); // an empty slot is not a file
+  const again = await t3.run('delete_file', { folder: '2', name: 'M0000', confirmed: true });
   assert.equal(again.deleted, true);
   assert.equal(again.backup.length, 1);
   assert.ok(!y.files.has('/2/M0000.wav'));

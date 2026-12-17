@@ -75,7 +75,9 @@ export async function folderInfo(token, folder, fetchImpl = fetch) {
   const desc = d.msgDescriptions || {};
   const item = (f) => ({ name: f.name, base: String(f.name).replace(/\.\w+$/, ''), duration: f.durationStr || '', description: desc[String(f.name).replace(/\.\w+$/, '')] || '' });
   const type = String(d.extIni?.type || '').trim();
-  return { files: (d.files || []).map(item), messages: (d.messages || []).map(item), descriptions: desc, type, typeName: EXT_TYPES[type] || type, title: d.extIni?.title || '' };
+  // Yemot lists every system message slot, also empty ones (exists: false), and a recorded one also under files
+  const real = (l) => (l || []).filter((f) => f && f.exists !== false);
+  return { files: real(d.files).map(item), messages: real(d.messages).map(item), descriptions: desc, type, typeName: EXT_TYPES[type] || type, title: d.extIni?.title || '' };
 }
 
 /** Is there already a file by this name (any type: wav, tts …)? Returns { exists, name, duration, description }. */
