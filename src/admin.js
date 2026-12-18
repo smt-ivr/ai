@@ -11,6 +11,7 @@ import { cleanRules, discardDrafts, draftAudio, publishDrafts } from './drafts.j
 import { addMaterial, clientSystemIds, folderOf, keepAudio, libFolder, listMaterials, systemsFor, toWav } from './files.js';
 import { clientFiles } from './ivr.js';
 import { historyOf } from './memory.js';
+import { putPrices, usageReport } from './usage.js';
 import { adminEmails, answerReport, cardHtml, closeReport, listReports, sendMail } from './reports.js';
 import { blockMail, mailGuardList, unblockMail } from './mailguard.js';
 import { listDates, phoneLists } from './tzintuk.js';
@@ -235,6 +236,19 @@ const ROUTES = [
   }, { open: true }],
   ['POST', /^login$/, async (env, req) => json(await login(env, req)), { open: true }],
   ['POST', /^password$/, async (env, req) => json({ token: await changePassword(env, req) })],
+
+  // what each client costs (src/usage.js), the price list, and money limits per client (empty = none)
+  ['GET', /^usage$/, async (env) => json(await usageReport(env))],
+  ['PUT', /^usage\/prices$/, async (env, req) => json(await putPrices(env, await body(req)))],
+  ['PUT', /^usage\/limits\/([^/]+)$/, async (env, req, url, m) => {
+    const phone = normalizePhone(decodeURIComponent(m[1]));
+    if (!phone) throw new HttpError(400, 'מספר לא תקין');
+    const b = await body(req);
+    const money = (x) => (x === '' || x == null || !(Number(x) > 0) ? null : Math.min(10000, Number(x)));
+    const r = await run(env, `UPDATE ai_phones SET money_day = ?, money_month = ?, updated_at = ? WHERE phone = ?`, money(b.money_day), money(b.money_month), nowSec(), phone);
+    if (!r.meta?.changes) throw new HttpError(404, 'הלקוח לא נמצא ברשימת הלקוחות');
+    return json({ phone, money_day: money(b.money_day), money_month: money(b.money_month) });
+  }],
 
   ['GET', /^summary$/, async (env) => {
     const cfg = await getConfig(env);

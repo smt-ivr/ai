@@ -60,7 +60,7 @@ export async function session(token, fetchImpl = fetch) {
   const res = await call(token, 'GetSession', {}, fetchImpl);
   const d = await res.json().catch(() => ({}));
   if (d.responseStatus !== 'OK') throw new YemotError(`ימות המשיח: ${d.message || d.responseStatus || res.status}`);
-  return { system: d.username || d.number || '', name: d.name || '', units: d.units ?? null };
+  return { system: d.username || d.number || '', name: d.name || '', units: d.units == null ? null : Math.round(Number(d.units) * 100) / 100, ...(d.unitsExpireDate ? { units_expire: d.unitsExpireDate } : {}) };
 }
 
 /** Uploads a WAV file (Yemot converts it). Returns the path for playing: "/aiq/name" (no extension). */

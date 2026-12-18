@@ -6,6 +6,10 @@ import { setMailer } from './reports.js';
 import { getSetting, init } from './data.js';
 import { consume, sweepBackground } from './jobs.js';
 import PostalMime from './vendor/postal-mime/postal-mime.js';
+import { meteredFetch, withUsage } from './usage.js';
+
+// every request to Gemini is counted, for the client it was made for (src/usage.js)
+globalThis.fetch = meteredFetch(globalThis.fetch.bind(globalThis));
 
 /** Sends a mail through Resend, from ai@<the sender's domain>. Key and sender: ai_settings resend_key, mail_from. */
 async function sendMail(env, { to, subject, html, text, headers, attachments }) {
@@ -55,18 +59,18 @@ export default {
     const base = String(env.BASE_PATH || '').replace(/\/$/, '');
     let path = url.pathname;
     if (base && (path === base || path.startsWith(`${base}/`))) path = path.slice(base.length);
-    return handle(request, env, path, ctx);
+    return withUsage({ env, ctx, via: 'web' }, () => handle(request, env, path, ctx));
   },
   // heavy work from the call (src/jobs.js): background music, songs, downloads
-  async queue(batch, env) {
+  async queue(batch, env, ctx) {
     await init(env);
-    await consume(batch, env);
+    await withUsage({ env, ctx, via: 'job' }, () => consume(batch, env));
   },
   async scheduled(event, env, ctx) {
     await init(env);
-    ctx.waitUntil(sweepBackground(env).catch((e) => console.error('[ivr-ai] sweep', e?.message || e)));
+    ctx.waitUntil(withUsage({ env, ctx, via: 'job' }, () => sweepBackground(env)).catch((e) => console.error('[ivr-ai] sweep', e?.message || e)));
   },
   async email(message, env, ctx) {
-    try { await aiMail(message, env, ctx); } catch (err) { console.error('[ai-mail]', err?.stack || err); }
+    try { await withUsage({ env, ctx, via: 'email' }, () => aiMail(message, env, ctx)); } catch (err) { console.error('[ai-mail]', err?.stack || err); }
   },
 };

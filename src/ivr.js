@@ -14,6 +14,7 @@ import { pendingDrafts } from './drafts.js';
 import { runningWork, untoldWork } from './jobs.js';
 import { convKey, historyOf } from './memory.js';
 import { listReports, quotaAlert, quotaOk } from './reports.js';
+import { overBudget, setUsage } from './usage.js';
 import { afterRegister, rememberExtension, untold } from './tzintuk.js';
 import { untoldAnswers } from './reports.js';
 import { listOf } from './data.js';
@@ -120,6 +121,8 @@ export async function handleIvr(request, env, { fetchImpl = fetch, nowMs, ctx } 
     const rules = await rulesOf(env, cfg, phone);
     if (!rules.allowed) return reply(endCall([T.denied]));
     if (p.ApiExtension) await rememberExtension(env, p.ApiExtension).catch(() => {}); // for tzintukim that ring later
+    setUsage({ phone, via: 'call' });
+    if (!rules.admin) { const over = await overBudget(env, phone).catch(() => null); if (over) return reply(endCall([over])); } // a money limit (empty = none)
     const c = { env, p, cfg, phone, rules, fetchImpl, ctx, nowMs: nowMs ?? Date.now(), callId: String(p.ApiCallId || `nocall-${phone}-${nowSec()}`) };
     c.conv = await getCall(env, c.callId);
     c.systems = await systemsFor(env, { phone }); // the systems of the caller's client: audio jobs and recordings

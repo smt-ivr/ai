@@ -12,6 +12,7 @@ import { base64 } from './yemot.js';
 import { convKey, historyOf } from './memory.js';
 import { clientFiles } from './ivr.js';
 import { blockText, mailGuard } from './mailguard.js';
+import { overBudget, setUsage } from './usage.js';
 import { cardHtml, quotaAlert, quotaOk, replyText, reportIdOf, untoldAnswers } from './reports.js';
 import { untold } from './tzintuk.js';
 
@@ -78,12 +79,15 @@ export async function handleEmail(env, parsed, { reply, ctx, fetchImpl = fetch }
     return { status: 'unknown', detail: mayAnswer ? 'נענה שאינו רשום' : 'השולח לא משויך לאף לקוח' };
   }
   const phone = client.phone;
+  setUsage({ phone, via: 'email' });
   const rules = await rulesOf(env, cfg, phone); // the same as the client's calls: instructions, topics, limits
   const guard = await mailGuard(env, cfg, { addr: from, known: true, subject: parsed.subject, counted: cfg.mailFloodScope === 'all' ? !(rules.admin && parsed.authOk === true) : parsed.authOk !== true });
   // (with the limit for unknown addresses only, a client's address still counts when the mail is not proven to be
   // from it: a forged From line must not get free answers)
   if (guard === 'blocked') return { status: 'blocked', detail: phone };
   if (guard === 'blocking') { await send(blockText(cfg)); return { status: 'blocking', detail: phone }; }
+  const over = rules.admin ? null : await overBudget(env, phone).catch(() => null);
+  if (over) { await send(over); return { status: 'over', detail: phone }; }
   // the admin replied to a report's mail: the answer goes to the client, by the server (no AI)
   // the admin answers a report's mail: the server finds the report and proves the sender; the AI does the rest
   const rid = reportIdOf(parsed.subject);

@@ -4,6 +4,7 @@ import { checkToken, HttpError } from './auth.js';
 import { all, first, geminiKey, getConfig, getSetting, nowSec, putSetting, run } from './data.js';
 import { AiError, listModels } from './gemini.js';
 import { quotaAlert, quotaOk } from './reports.js';
+import { setUsage } from './usage.js';
 
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
 const HISTORY = 40; // messages sent back to the model with each question
@@ -59,6 +60,7 @@ async function send(env, chat, b, ctx, fetchImpl) {
   await run(env, `INSERT INTO ai_chat_msgs (chat_id, role, text, files, at) VALUES (?, 'user', ?, ?, ?)`, chat.id, text, files.length ? JSON.stringify(files.map((f) => ({ name: f.name, mime: f.mime }))) : null, t0);
   if (!history.length) await run(env, `UPDATE ai_chats SET title = ? WHERE id = ?`, titleOf(text, files), chat.id);
   await run(env, `UPDATE ai_chats SET updated = ? WHERE id = ?`, t0, chat.id);
+  setUsage({ via: 'chat' }); // the admin's own chat: no client
 
   const body = { contents: contentsOf(history, text, files), systemInstruction: { parts: [{ text: `${s.instructions}\n\nהתאריך והשעה עכשיו (ישראל): ${new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })}` }] } };
   const call = (withSearch) => fetchImpl(`${ENDPOINT}${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {

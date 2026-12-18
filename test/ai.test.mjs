@@ -2701,3 +2701,73 @@ test('Gemini out of money (429 spending cap): the client is told the quota ran o
   setMailer(null);
   assert.equal(mails.length, 2);
 });
+
+test('units and a paid tzintuk to numbers: the cost and the balance told first, sent only when confirmed and affordable; list counts with blocked', async () => {
+  const { env } = await setup();
+  let units = 0.25;
+  const rung = [];
+  const f = async (url) => {
+    const u = new URL(url); const action = u.pathname.split('/').pop();
+    if (action === 'GetSession') return new Response(JSON.stringify({ responseStatus: 'OK', username: '0770000000', units, unitsExpireDate: '2027-06-01' }));
+    if (action === 'TzintukimListManagement') return new Response(JSON.stringify({ responseStatus: 'OK', lists: [{ listName: '1', subscribers: 5, active: 4, blocked: 1 }] }));
+    if (action === 'RunTzintuk') { rung.push(Object.fromEntries(u.searchParams)); return new Response('{"responseStatus":"OK"}'); }
+    return new Response('{"responseStatus":"OK"}');
+  };
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, rules, created_at, updated_at) VALUES ('ס1', 'sys:pw', '', '', '{"tzintuk":true}', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, system_ids, created_at, updated_at) VALUES ('0501230000', 'לקוח', '1', 1, 1)`).run();
+  const { systemsFor } = await import('../src/files.js');
+  const fns = callFunctions(env, { cfg: { webSearch: false }, phone: '0501230000', callId: 'c1', systems: await systemsFor(env, { phone: '0501230000' }), fetchImpl: f });
+  assert.deepEqual(await fns.run('system_units', {}), { system: 'ס1', units: 0.25, units_expire: '2027-06-01' });
+  assert.deepEqual((await fns.run('list_tzintuk', {})).lists, [{ name: '1', subscribers: 5, active: 4, blocked: 1 }]);
+  const three = ['050-111-2222', '0521113333', '972531114444'];
+  const ask = await fns.run('phone_tzintuk', { phones: three });
+  assert.equal(ask.cost_units, 0.3);
+  assert.equal(ask.units_now, 0.25);
+  assert.equal(ask.not_enough, true); // 0.3 > 0.25: not sent even when confirmed
+  assert.equal((await fns.run('phone_tzintuk', { phones: three, confirmed: true })).not_enough, true);
+  assert.equal(rung.length, 0);
+  units = 10;
+  assert.equal((await fns.run('phone_tzintuk', { phones: three })).needs_confirmation, true);
+  assert.equal(rung.length, 0);
+  const sent = await fns.run('phone_tzintuk', { phones: three, confirmed: true });
+  assert.equal(sent.sent, true);
+  assert.equal(rung[0].phones, '0501112222:0521113333:0531114444');
+  await assert.rejects(fns.run('phone_tzintuk', { phones: ['123'] }), /לא תקינים/);
+});
+
+test('costs: each Gemini reply is counted for the client of the request (text, audio, out with thinking); the report and a money limit', async () => {
+  const { env } = await setup();
+  const { meteredFetch, withUsage, setUsage, usageReport, overBudget, putPrices } = await import('../src/usage.js');
+  await putPrices(env, { models: { gemini: { in: 1, audio: 2, out: 10 } }, usdIls: 4 });
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, created_at, updated_at) VALUES ('0501230000', 'לקוח', 1, 1)`).run();
+  const meta = { promptTokenCount: 1000000, promptTokensDetails: [{ modality: 'TEXT', tokenCount: 600000 }, { modality: 'AUDIO', tokenCount: 400000 }], candidatesTokenCount: 50000, thoughtsTokenCount: 50000 };
+  const inner = async (url) => String(url).includes('streamGenerateContent')
+    ? new Response(`data: {"candidates":[]}\n\ndata: ${JSON.stringify({ usageMetadata: meta })}\n\n`)
+    : new Response(JSON.stringify({ candidates: [], usageMetadata: meta }));
+  const f = meteredFetch(inner);
+  const waits = [];
+  const ctx = { waitUntil: (p) => waits.push(p) };
+  await withUsage({ env, ctx, via: 'call' }, async () => {
+    setUsage({ phone: '0501230000' });
+    await (await f('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=x', {})).json();
+    await (await f('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse', {})).text();
+    await f('https://example.com/other', {}); // not Gemini: not counted
+  });
+  await withUsage({ env, ctx, via: 'chat' }, () => f('https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent', {}));
+  await Promise.all(waits);
+  // 0.6M text * $1 + 0.4M audio * $2 + 0.1M out * $10 = $2.4 per reply
+  const rows = (await env.DB.prepare(`SELECT phone, via, cost FROM ai_usage ORDER BY id`).all()).results;
+  assert.deepEqual(rows.map((r) => [r.phone, r.via, Math.round(r.cost * 100) / 100]), [['0501230000', 'call', 2.4], ['0501230000', 'call', 2.4], [null, 'chat', 2.4]]);
+  const rep = await usageReport(env);
+  const c = rep.clients.find((x) => x.phone === '0501230000');
+  assert.equal(c.today, 4.8);
+  assert.equal(c.name, 'לקוח');
+  assert.equal(rep.totals.month, 7.2);
+  assert.equal(rep.usd_ils, 4);
+  // no limit until one is set
+  assert.equal(await overBudget(env, '0501230000'), null);
+  await env.DB.prepare(`UPDATE ai_phones SET money_day = 5`).run();
+  assert.equal(await overBudget(env, '0501230000'), null);
+  await env.DB.prepare(`UPDATE ai_phones SET money_day = 4`).run();
+  assert.match(await overBudget(env, '0501230000'), /היומית/);
+});

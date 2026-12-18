@@ -8,6 +8,7 @@
 //  - still on the line: the AI tells them at the next answer (callerInfo);
 //  - hung up: a tzintuk if they are on their own tzintuk list, and the next call opens with what is ready.
 import { all, first, nowSec, run, getConfig, geminiKey } from './data.js';
+import { usageStore, withUsage } from './usage.js';
 
 const PASSING = /timeout|לא הסתיים בזמן|אין חיבור|\b(429|500|502|503|504)\b|overloaded|UNAVAILABLE|fetch failed|network/i;
 
@@ -100,7 +101,7 @@ export async function runBackground(env, id, { attempt = 1, fetchImpl = fetch } 
   await run(env, `UPDATE ai_bg SET attempts = COALESCE(attempts, 0) + 1, started_at = ? WHERE id = ?`, nowSec(), row.id);
   let summary, ok = true;
   try {
-    summary = await doWork(env, row, p, fetchImpl);
+    summary = await withUsage({ ...(usageStore.getStore() || {}), env, phone: row.phone, via: 'job' }, () => doWork(env, row, p, fetchImpl));
   } catch (e) {
     const text = String(e?.message || e);
     await run(env, `UPDATE ai_bg SET last_error = ? WHERE id = ?`, text.slice(0, 500), row.id);

@@ -12,7 +12,7 @@ import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
 import { tzintukTime, readExtIni, writeExtIni } from './tzintuk.js';
 import { addToTemplate, lastDays, listeningCsv, listeningReport, listeningRows, removeFromTemplate, templateEntries, templates, tzintukPhones } from './stats.js';
 import { addForm, cleanQuestions, entriesCsv, formEntries, formLink, formState, israelText, israelTime, KINDS, listForms, makeFormExtension } from './forms.js';
-import { aiExtension, askToRing, isRegistered, ringIfAsked, sendTzintuk, tzintukCaller, systemLists, tzintukEntries, listTzintuk, scheduleTzintuk, tzintukTasks, cancelTzintukTask } from './tzintuk.js';
+import { aiExtension, askToRing, isRegistered, ringIfAsked, sendTzintuk, tzintukCaller, systemLists, tzintukEntries, listTzintuk, scheduleTzintuk, tzintukTasks, cancelTzintukTask, PAID_TZINTUK_UNITS, phonesTzintuk } from './tzintuk.js';
 import { clientSystemIds } from './files.js';
 import { base64, deleteFile, download, remove, upload } from './yemot.js';
 import { blockedBy, discardDrafts, draftForPlay, existing, folderInfo, fullPath, isSystemMessage, pendingDrafts, publishDrafts, rulesOfSystem } from './drafts.js';
@@ -70,7 +70,7 @@ export const DECLARATIONS = [
     },
   },
   { name: 'get_stats', description: 'מצב השלוחה: כמה שאלות היום, כמה טלפונים, האם פתוחה, ומה ההגבלות הכלליות.', parameters: { type: 'OBJECT', properties: {} } },
-  { name: 'get_account', description: 'החשבון: יתרת היחידות במערכת ימות המשיח, וכמה שאלות ו-tokens של Gemini נוצלו היום ובחודש.', parameters: { type: 'OBJECT', properties: {} } },
+  { name: 'get_account', description: 'החשבון: יתרת היחידות במערכת ימות המשיח, כמה שאלות ו-tokens של Gemini נוצלו היום ובחודש, וכמה כסף עלה כל לקוח היום ובחודש.', parameters: { type: 'OBJECT', properties: {} } },
   {
     name: 'get_phone', description: 'מידע על טלפון: מצב (רגיל, מורשה, חסום), שם, כמה שאלות שאל בתקופה ומה המכסה שלו.',
     parameters: { type: 'OBJECT', properties: { phone: { type: 'STRING', description: 'מספר טלפון בספרות, או שם של משתמש שמור' } }, required: ['phone'] },
@@ -210,6 +210,9 @@ export const FILE_NOTE = [
   'חומרים שמורים (list_materials, save_material, read_material, update_material): לכל לקוח יש מאגר חומרים שנשמר עד שמוחקים, משותף לטלפון ולמייל. כל קובץ שהלקוח שולח במייל, כל הקלטה וכל מוזיקת רקע שנוצרה נשמרים שם אוטומטית. כשהלקוח שולח או אומר טקסט שירצה בהמשך (מילים לשיר, נוסח הודעה) או מבקש "תשמור", שמור עם save_material בשם ברור. החומרים מסודרים בתיקיות: כשהלקוח מבקש לסדר, להעביר או לשנות שם של תיקייה, השתמש ב-organize_materials או update_material (folder), ובשמירה אפשר לבחור תיקייה. כשהוא מזכיר משהו בשם ("השיר ששלחתי", "המילים של הפתיח"), חפש ב-list_materials והשתמש ב-lib:<מספר> כמקור ב-audio_job (גם כמוזיקת רקע). לעולם אל תאמר שאין לך גישה למה שנשלח במייל: בדוק בחומרים.',
   'לפני שינוי קובץ שכבר הועלה (להגביר מוזיקה, להוסיף פתיח …) בדוק אותו ב-check_target: אם הוא הוכן כאן, made_by_us מראה מאילו מקורות (ההקלטה הנקייה והמוזיקה, lib:<מספר>). הכן מחדש מהמקורות, ולא תאמר שאי אפשר.',
   'list_tzintuk: צינתוק חינמי לרשימת צינתוקים במערכת של הלקוח, אם המערכת מאפשרת. תמיד קודם בלי list: אמור אילו רשימות יש וכמה רשומים בכל אחת, ושאל לאיזו רשימה לשלוח (גם אם יש רק אחת). כשהוא בוחר, אמור שוב את שם הרשימה וכמה רשומים יקבלו את הצינתוק, ושלח (confirmed=true) רק אחרי אישור מפורש. אפשר גם רק לבדוק כמה רשומים ברשימה, בלי לשלוח. תזמון מראש: when עם תאריך ושעה מלאים בשעון ישראל ("מחר בשמונה בערב" המר לפי התאריך של היום; אם לא ברור אם בבוקר או בערב, שאל), או days ושעה לצינתוק קבוע כל שבוע. לפני אישור אמור את הזמן המדויק כפי שהכלי החזיר. ברירת המחדל לא מצלצלת בשבת ובחג. לבקשה "אילו צינתוקים מתוזמנים" action=scheduled, ולביטול action=cancel עם task_id ואישור. זיהוי יוצא: אם בהנחיות המערכת כתוב מאיזה זיהוי שולחים לכל רשימה, שלח אותו ב-caller_id (בשליחה ובתזמון), ואמור אותו באישור.',
+  'ברשימות הצינתוקים יש לכל רשימה כמה רשומים, כמה פעילים (active) וכמה חסומים (blocked): לשאלה "כמה יש ברשימה" אמור את שלושתם. צינתוק לרשימה (list_tzintuk) הוא חינם.',
+  'system_units: כמה יחידות יש במערכת של הלקוח ועד מתי הן בתוקף.',
+  'phone_tzintuk: צינתוק בתשלום ישירות למספרים (לא דרך רשימה), כל מספר עולה יחידות (0.1). קודם בלי confirmed: הכלי מחזיר כמה מספרים, כמה יחידות זה יעלה וכמה יחידות יש עכשיו. אמור את זה למשתמש בדיוק ושלח (confirmed=true) רק אחרי אישור מפורש. אם אין מספיק יחידות, אמור זאת ואל תשלח. מספרים אמור ספרה ספרה. זה לא קמפיין: רק צינתוק.',
   'list_folder: רשימת הקבצים בשלוחה, כדי לדעת מה יש בה. כדי להשמיע למתקשר קובץ קיים במערכת (הודעה, שיעור), הפעל play_file מסוג ext עם path כמו 3/000.',
   'start_recording: כשהמתקשר רוצה להקליט עכשיו (הודעה, שיעור, ברכה) כדי להעלות לשלוחה. אחרי התשובה שלך הוא ישמע צליל, יקליט ויסיים בסולמית. כתוב רק משפט קצר כמו "הקליטו אחרי הצליל, ובסיום הקישו סולמית". אחרי ההקלטה היא נשמרת כ-take:<מספר>, ואז שאל לאיזו שלוחה להעלות ואם לערוך. אפשר להשמיע לו אותה עם play_file מסוג take.',
   'עריכה מקצועית ב-audio_job (אפשר כמה יחד): remove להוצאת קטע (לפי מילים phrase או from-to), replace להחלפת קטע במקור אחר, insert להוספה באמצע (after_phrase / before_phrase / at בשניות או end), clean לניקוי רעשים וזמזום, silence לקיצוץ שקט בהתחלה ובסוף ולקיצור הפסקות ארוכות (max_pause), compress לעוצמה אחידה ("סאונד של רדיו"), speed למהירות בלי שינוי גובה הקול, pitch לגובה הקול בחצאי טונים, voice לשינוי קול מוכן, fade לכניסה ויציאה הדרגתית, crossfade למעבר חלק בין קבצים מחוברים.',
@@ -325,6 +328,15 @@ export const FILE_DECLARATIONS = [
   {
     name: 'access_list', description: 'רשימות תפוצה של המערכת (קמפיינים), למשל מורשי כניסה לקו או מורשי ניהול: הצגה, ומה יש ברשימה, והוספה או הסרה של מספר. הוספה והסרה רק אחרי אישור.',
     parameters: { type: 'OBJECT', properties: { system: { type: 'STRING' }, action: { type: 'STRING', description: 'lists / show / add / remove' }, list: { type: 'STRING', description: 'מספר הרשימה (או שמה)' }, phone: { type: 'STRING' }, name: { type: 'STRING', description: 'שם לצד המספר (לא חובה)' }, confirmed: { type: 'BOOLEAN' } } },
+  },
+  { name: 'system_units', description: 'כמה יחידות יש במערכת ימות המשיח של הלקוח, ועד מתי הן בתוקף.', parameters: { type: 'OBJECT', properties: { system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' } } } },
+  {
+    name: 'phone_tzintuk', description: 'צינתוק בתשלום ישירות למספרי טלפון (לא דרך רשימת צינתוקים): כל מספר עולה 0.1 יחידות מהמערכת של הלקוח. בלי confirmed מחזיר כמה מספרים, העלות והיתרה; שולח רק עם confirmed=true אחרי אישור מפורש.',
+    parameters: { type: 'OBJECT', properties: {
+      system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' },
+      phones: { type: 'ARRAY', items: { type: 'STRING' }, description: 'מספרי הטלפון' },
+      caller_id: { type: 'STRING', description: 'הזיהוי היוצא (מספר מאושר במערכת), לפי הנחיות המערכת' },
+      confirmed: { type: 'BOOLEAN', description: 'רק אחרי אישור מפורש של המספרים והעלות' } } },
   },
   {
     name: 'list_tzintuk', description: 'צינתוק חינמי לרשימת צינתוקים במערכת של הלקוח (למשל להודיע למנויים שעלה שיעור), עכשיו או בזמן מתוזמן מראש (פעם אחת או קבוע כל שבוע), וגם הצגה וביטול של צינתוקים מתוזמנים. בלי list: מחזיר את הרשימות וכמה רשומים בכל אחת (גם כדי לענות כמה רשומים). השליחה רק אחרי שהלקוח אישר במפורש את הרשימה ואת כמות הרשומים (confirmed=true).',
@@ -524,6 +536,32 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         const r = act === 'add' ? await addToTemplate(sys.token, t.id, p, String(args.name || '').slice(0, 60), fetchImpl) : await removeFromTemplate(sys.token, t.id, p, fetchImpl);
         if (!r.already && !r.missing) await sysLog(env, { system: sys, kind: 'access', detail: `${act === 'add' ? 'נוסף' : 'הוסר'} ${p} ${act === 'add' ? 'לרשימת' : 'מרשימת'} תפוצה ${t.number} (${t.name})`, via, who });
         return { done: true, list: `${t.number} (${t.name})`, phone: p, ...r };
+      }
+      if (name === 'system_units') {
+        const sys = pick(args.system);
+        const info = await session(sys.token, fetchImpl);
+        return { system: sys.name, units: info.units, ...(info.units_expire ? { units_expire: info.units_expire } : {}) };
+      }
+      if (name === 'phone_tzintuk') {
+        const sys = pick(args.system);
+        const own = rulesOfSystem(sys);
+        if (!own.tzintuk) throw new Error(`במערכת ${sys.name} לא מותר להוציא צינתוקים דרך העוזר. המנהל יכול לאפשר זאת בהגדרות המערכת`);
+        if (!args.caller_id && own.callerId) args = { ...args, caller_id: own.callerId };
+        const raw = (Array.isArray(args.phones) ? args.phones : String(args.phones || '').split(/[\s,;:]+/)).map((x) => String(x).replace(/\D/g, '').replace(/^972/, '0')).filter(Boolean);
+        const bad = raw.filter((x) => !/^0\d{8,9}$/.test(x));
+        if (bad.length) throw new Error(`מספרים לא תקינים: ${bad.slice(0, 10).join(', ')}`);
+        const phones = [...new Set(raw)];
+        if (!phones.length) throw new Error('לאילו מספרים? (phones)');
+        if (phones.length > 1000) throw new Error('עד 1000 מספרים בפעם אחת');
+        const cost = Math.round(phones.length * PAID_TZINTUK_UNITS * 100) / 100;
+        const units = (await session(sys.token, fetchImpl).catch(() => ({ units: null }))).units;
+        if (units != null && units < cost) return { system: sys.name, phones: phones.length, cost_units: cost, units_now: units, not_enough: true, note: 'אין מספיק יחידות במערכת. אמור כמה יש וכמה צריך, ואל תשלח' };
+        if (args.confirmed !== true) return { needs_confirmation: true, system: sys.name, phones: phones.length, list: phones.slice(0, 20), cost_units: cost, units_now: units, ...(args.caller_id ? { caller_id: args.caller_id } : {}), note: 'אמור לכמה מספרים יישלח הצינתוק, כמה יחידות זה יעלה וכמה יש עכשיו, ושאל אם לשלוח. שלח עם confirmed=true רק אחרי אישור מפורש' };
+        const what = `צינתוק בתשלום ל-${phones.length} מספרים (${cost} יחידות)${args.caller_id ? ` מזיהוי ${args.caller_id}` : ''}`;
+        try { await phonesTzintuk(sys.token, phones, fetchImpl, args.caller_id); }
+        catch (e) { await sysLog(env, { system: sys, kind: 'tzfail', detail: `${what}: ${String(e?.message || e).replace(/ הזיהוי היוצא[\s\S]*$/, '')}`, via, who }); throw e; }
+        await sysLog(env, { system: sys, kind: 'tzintuk', detail: what, via, who });
+        return { sent: true, system: sys.name, phones: phones.length, cost_units: cost, units_before: units };
       }
       if (name === 'list_tzintuk') {
         /** A tzintuk that Yemot refused is logged too, with what was asked and Yemot's answer. */
@@ -1149,6 +1187,14 @@ export function adminFunctions(env, by, fetchImpl = fetch) {
       const token = await yemotToken(env);
       if (token) { try { out.yemot = await session(token); } catch (e) { out.yemot = { error: String(e?.message || e) }; } }
       else out.yemot = { error: 'לא הוגדר טוקן של ימות המשיח' };
+      try {
+        const { usageReport } = await import('./usage.js');
+        const u = await usageReport(env);
+        const ils = (x) => `${(x * u.usd_ils).toFixed(2)} ש"ח`;
+        out.costs = { since: new Date(u.since * 1000).toISOString().slice(0, 10), today: ils(u.totals.today), month: ils(u.totals.month),
+          clients_month: u.clients.slice(0, 15).map((c) => ({ client: c.name || c.phone || 'בלי לקוח (צ\'אט ובדיקות)', today: ils(c.today), month: ils(c.month) })),
+          note: 'עלות Gemini לפי לקוח, מחושבת לפי המחירון בממשק (לשונית עלויות). החיוב המדויק ב-AI Studio' };
+      } catch { /* no costs yet */ }
       return out;
     },
     async get_phone({ phone }) { return phoneInfo(env, await getConfig(env), await who(env, phone)); },
