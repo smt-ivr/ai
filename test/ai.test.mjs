@@ -2709,7 +2709,7 @@ test('units and a paid tzintuk to numbers: the cost and the balance told first, 
   const f = async (url) => {
     const u = new URL(url); const action = u.pathname.split('/').pop();
     if (action === 'GetSession') return new Response(JSON.stringify({ responseStatus: 'OK', username: '0770000000', units, unitsExpireDate: '2027-06-01' }));
-    if (action === 'TzintukimListManagement') return new Response(JSON.stringify({ responseStatus: 'OK', lists: [{ listName: '1', subscribers: 5, active: 4, blocked: 1 }] }));
+    if (action === 'TzintukimListManagement') return new Response(JSON.stringify({ responseStatus: 'OK', lists: [{ listName: '1', subscribers: 3, active: 2, blocked: 1 }], enteres: [{ phone: '0501000001', active: true }, { phone: '0501000002', active: true }, { phone: '0501000003', active: false }] }));
     if (action === 'RunTzintuk') { rung.push(Object.fromEntries(u.searchParams)); return new Response('{"responseStatus":"OK"}'); }
     return new Response('{"responseStatus":"OK"}');
   };
@@ -2718,7 +2718,7 @@ test('units and a paid tzintuk to numbers: the cost and the balance told first, 
   const { systemsFor } = await import('../src/files.js');
   const fns = callFunctions(env, { cfg: { webSearch: false }, phone: '0501230000', callId: 'c1', systems: await systemsFor(env, { phone: '0501230000' }), fetchImpl: f });
   assert.deepEqual(await fns.run('system_units', {}), { system: 'ס1', units: 0.25, units_expire: '2027-06-01' });
-  assert.deepEqual((await fns.run('list_tzintuk', {})).lists, [{ name: '1', subscribers: 5, active: 4, blocked: 1 }]);
+  assert.deepEqual((await fns.run('list_tzintuk', {})).lists, [{ name: '1', subscribers: 3, active: 2, blocked: 1 }]);
   const three = ['050-111-2222', '0521113333', '972531114444'];
   const ask = await fns.run('phone_tzintuk', { phones: three });
   assert.equal(ask.cost_units, 0.3);
@@ -2733,6 +2733,18 @@ test('units and a paid tzintuk to numbers: the cost and the balance told first, 
   assert.equal(sent.sent, true);
   assert.equal(rung[0].phones, '0501112222:0521113333:0531114444');
   await assert.rejects(fns.run('phone_tzintuk', { phones: ['123'] }), /לא תקינים/);
+  assert.equal(rung[0].TzintukTimeOut, '16'); // 16 seconds unless asked for less
+  // a paid tzintuk to a list: everyone on it, or only the blocked ones (a free one does not reach them); fewer seconds; from the main number
+  const all3 = await fns.run('phone_tzintuk', { list: '1' });
+  assert.equal(all3.phones, 3);
+  assert.equal(all3.cost_units, 0.3);
+  const ask2 = await fns.run('phone_tzintuk', { list: '1', only: 'blocked', seconds: 8, main_number: true });
+  assert.deepEqual([ask2.phones, ask2.seconds, ask2.caller_id, ask2.needs_confirmation], [1, 8, '0770000000', true]);
+  await fns.run('phone_tzintuk', { list: '1', only: 'blocked', seconds: 30, main_number: true, confirmed: true });
+  assert.deepEqual([rung[1].phones, rung[1].TzintukTimeOut, rung[1].callerId], ['0501000003', '16', '0770000000']); // 30 -> at most 16
+  // the free list tzintuk: 16 seconds, or fewer when asked
+  await fns.run('list_tzintuk', { list: '1', seconds: 5, confirmed: true });
+  assert.deepEqual([rung[2].phones, rung[2].TzintukTimeOut], ['tzl:1', '5']);
 });
 
 test('costs: each Gemini reply is counted for the client of the request (text, audio, out with thinking); the report and a money limit', async () => {

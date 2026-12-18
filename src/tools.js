@@ -12,7 +12,7 @@ import { encodeWav, seconds as lengthOf, VOICE_PRESETS } from './wav.js';
 import { tzintukTime, readExtIni, writeExtIni } from './tzintuk.js';
 import { addToTemplate, lastDays, listeningCsv, listeningReport, listeningRows, removeFromTemplate, templateEntries, templates, tzintukPhones } from './stats.js';
 import { addForm, cleanQuestions, entriesCsv, formEntries, formLink, formState, israelText, israelTime, KINDS, listForms, makeFormExtension } from './forms.js';
-import { aiExtension, askToRing, isRegistered, ringIfAsked, sendTzintuk, tzintukCaller, systemLists, tzintukEntries, listTzintuk, scheduleTzintuk, tzintukTasks, cancelTzintukTask, PAID_TZINTUK_UNITS, phonesTzintuk } from './tzintuk.js';
+import { aiExtension, askToRing, isRegistered, ringIfAsked, sendTzintuk, tzintukCaller, systemLists, tzintukEntries, listTzintuk, scheduleTzintuk, tzintukTasks, cancelTzintukTask, PAID_TZINTUK_UNITS, phonesTzintuk, tzSeconds } from './tzintuk.js';
 import { clientSystemIds } from './files.js';
 import { base64, deleteFile, download, remove, upload } from './yemot.js';
 import { blockedBy, discardDrafts, draftForPlay, existing, folderInfo, fullPath, isSystemMessage, pendingDrafts, publishDrafts, rulesOfSystem } from './drafts.js';
@@ -212,7 +212,9 @@ export const FILE_NOTE = [
   'list_tzintuk: צינתוק חינמי לרשימת צינתוקים במערכת של הלקוח, אם המערכת מאפשרת. תמיד קודם בלי list: אמור אילו רשימות יש וכמה רשומים בכל אחת, ושאל לאיזו רשימה לשלוח (גם אם יש רק אחת). כשהוא בוחר, אמור שוב את שם הרשימה וכמה רשומים יקבלו את הצינתוק, ושלח (confirmed=true) רק אחרי אישור מפורש. אפשר גם רק לבדוק כמה רשומים ברשימה, בלי לשלוח. תזמון מראש: when עם תאריך ושעה מלאים בשעון ישראל ("מחר בשמונה בערב" המר לפי התאריך של היום; אם לא ברור אם בבוקר או בערב, שאל), או days ושעה לצינתוק קבוע כל שבוע. לפני אישור אמור את הזמן המדויק כפי שהכלי החזיר. ברירת המחדל לא מצלצלת בשבת ובחג. לבקשה "אילו צינתוקים מתוזמנים" action=scheduled, ולביטול action=cancel עם task_id ואישור. זיהוי יוצא: אם בהנחיות המערכת כתוב מאיזה זיהוי שולחים לכל רשימה, שלח אותו ב-caller_id (בשליחה ובתזמון), ואמור אותו באישור.',
   'ברשימות הצינתוקים יש לכל רשימה כמה רשומים, כמה פעילים (active) וכמה חסומים (blocked): לשאלה "כמה יש ברשימה" אמור את שלושתם. צינתוק לרשימה (list_tzintuk) הוא חינם.',
   'system_units: כמה יחידות יש במערכת של הלקוח ועד מתי הן בתוקף.',
-  'phone_tzintuk: צינתוק בתשלום ישירות למספרים (לא דרך רשימה), כל מספר עולה יחידות (0.1). קודם בלי confirmed: הכלי מחזיר כמה מספרים, כמה יחידות זה יעלה וכמה יחידות יש עכשיו. אמור את זה למשתמש בדיוק ושלח (confirmed=true) רק אחרי אישור מפורש. אם אין מספיק יחידות, אמור זאת ואל תשלח. מספרים אמור ספרה ספרה. זה לא קמפיין: רק צינתוק.',
+  'צינתוק מצלצל 16 שניות, אלא אם המשתמש ביקש פחות (seconds). אם ביקש לשלוח מהמספר הראשי של המערכת: main_number=true.',
+  'צינתוק חינמי לרשימה לא מגיע למי שחסום בה. אם רוצים שגם החסומים יקבלו, או רק החסומים: phone_tzintuk עם list (ו-only=blocked לחסומים בלבד), בתשלום.',
+  'phone_tzintuk: צינתוק בתשלום ישירות למספרים, או למספרים של רשימת צינתוקים (list), כל מספר עולה יחידות (0.1). קודם בלי confirmed: הכלי מחזיר כמה מספרים, כמה יחידות זה יעלה וכמה יחידות יש עכשיו. אמור את זה למשתמש בדיוק ושלח (confirmed=true) רק אחרי אישור מפורש. אם אין מספיק יחידות, אמור זאת ואל תשלח. מספרים אמור ספרה ספרה. זה לא קמפיין: רק צינתוק.',
   'list_folder: רשימת הקבצים בשלוחה, כדי לדעת מה יש בה. כדי להשמיע למתקשר קובץ קיים במערכת (הודעה, שיעור), הפעל play_file מסוג ext עם path כמו 3/000.',
   'start_recording: כשהמתקשר רוצה להקליט עכשיו (הודעה, שיעור, ברכה) כדי להעלות לשלוחה. אחרי התשובה שלך הוא ישמע צליל, יקליט ויסיים בסולמית. כתוב רק משפט קצר כמו "הקליטו אחרי הצליל, ובסיום הקישו סולמית". אחרי ההקלטה היא נשמרת כ-take:<מספר>, ואז שאל לאיזו שלוחה להעלות ואם לערוך. אפשר להשמיע לו אותה עם play_file מסוג take.',
   'עריכה מקצועית ב-audio_job (אפשר כמה יחד): remove להוצאת קטע (לפי מילים phrase או from-to), replace להחלפת קטע במקור אחר, insert להוספה באמצע (after_phrase / before_phrase / at בשניות או end), clean לניקוי רעשים וזמזום, silence לקיצוץ שקט בהתחלה ובסוף ולקיצור הפסקות ארוכות (max_pause), compress לעוצמה אחידה ("סאונד של רדיו"), speed למהירות בלי שינוי גובה הקול, pitch לגובה הקול בחצאי טונים, voice לשינוי קול מוכן, fade לכניסה ויציאה הדרגתית, crossfade למעבר חלק בין קבצים מחוברים.',
@@ -331,10 +333,14 @@ export const FILE_DECLARATIONS = [
   },
   { name: 'system_units', description: 'כמה יחידות יש במערכת ימות המשיח של הלקוח, ועד מתי הן בתוקף.', parameters: { type: 'OBJECT', properties: { system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' } } } },
   {
-    name: 'phone_tzintuk', description: 'צינתוק בתשלום ישירות למספרי טלפון (לא דרך רשימת צינתוקים): כל מספר עולה 0.1 יחידות מהמערכת של הלקוח. בלי confirmed מחזיר כמה מספרים, העלות והיתרה; שולח רק עם confirmed=true אחרי אישור מפורש.',
+    name: 'phone_tzintuk', description: 'צינתוק בתשלום ישירות למספרי טלפון, או לכל המספרים של רשימת צינתוקים (כך שגם החסומים בה מקבלים, או רק החסומים): כל מספר עולה 0.1 יחידות מהמערכת של הלקוח. בלי confirmed מחזיר כמה מספרים, העלות והיתרה; שולח רק עם confirmed=true אחרי אישור מפורש.',
     parameters: { type: 'OBJECT', properties: {
       system: { type: 'STRING', description: 'שם המערכת, כשיש כמה' },
-      phones: { type: 'ARRAY', items: { type: 'STRING' }, description: 'מספרי הטלפון' },
+      phones: { type: 'ARRAY', items: { type: 'STRING' }, description: 'מספרי הטלפון (או list במקום)' },
+      list: { type: 'STRING', description: 'רשימת צינתוקים: הצינתוק בתשלום יוצא ישירות למספרים שבה, כך שגם מי שחסום ברשימה מקבל אותו' },
+      only: { type: 'STRING', enum: ['all', 'blocked', 'active'], description: 'עם list: all כולם (ברירת מחדל), blocked רק החסומים, active רק הפעילים' },
+      seconds: { type: 'INTEGER', description: 'כמה שניות הצינתוק מצלצל: 16 אלא אם ביקשו פחות (1 עד 16)' },
+      main_number: { type: 'BOOLEAN', description: 'לשלוח מהמספר הראשי של המערכת (הזיהוי היוצא)' },
       caller_id: { type: 'STRING', description: 'הזיהוי היוצא (מספר מאושר במערכת), לפי הנחיות המערכת' },
       confirmed: { type: 'BOOLEAN', description: 'רק אחרי אישור מפורש של המספרים והעלות' } } },
   },
@@ -348,6 +354,8 @@ export const FILE_DECLARATIONS = [
       action: { type: 'STRING', enum: ['send', 'scheduled', 'cancel', 'members'], description: 'send שליחה או תזמון (ברירת מחדל), scheduled רשימת הצינתוקים המתוזמנים, cancel ביטול צינתוק מתוזמן, members מי רשום ברשימה (מספרים ושמות)' },
       task_id: { type: 'INTEGER', description: 'בביטול: מספר הצינתוק המתוזמן' },
       caller_id: { type: 'STRING', description: 'הזיהוי היוצא של הצינתוק (מספר מאושר במערכת), לפי הנחיות המערכת לרשימה הזו' },
+      main_number: { type: 'BOOLEAN', description: 'לשלוח מהמספר הראשי של המערכת (הזיהוי היוצא)' },
+      seconds: { type: 'INTEGER', description: 'כמה שניות הצינתוק מצלצל: 16 אלא אם ביקשו פחות (1 עד 16)' },
       confirmed: { type: 'BOOLEAN', description: 'רק אחרי אישור מפורש' } } },
   },
   {
@@ -547,6 +555,17 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         const own = rulesOfSystem(sys);
         if (!own.tzintuk) throw new Error(`במערכת ${sys.name} לא מותר להוציא צינתוקים דרך העוזר. המנהל יכול לאפשר זאת בהגדרות המערכת`);
         if (!args.caller_id && own.callerId) args = { ...args, caller_id: own.callerId };
+        let from = null;
+        if (args.list) {
+          const lists = (await systemLists(sys.token, fetchImpl)).filter((x) => !own.lists.length || own.lists.includes(x.name));
+          const l = lists.find((x) => x.name === String(args.list).trim());
+          if (!l) throw new Error(`אין רשימה בשם ${args.list}. יש: ${lists.map((x) => x.name).join(', ')}`);
+          const only = ['blocked', 'active'].includes(args.only) ? args.only : 'all';
+          const entries = (await tzintukEntries(sys.token, l.name, fetchImpl)).filter((e) => only === 'all' || (only === 'blocked') === !!e.blocked);
+          from = { list: l.name, only };
+          args = { ...args, phones: entries.map((e) => e.phone) };
+          if (!entries.length) return { system: sys.name, ...from, phones: 0, note: only === 'blocked' ? 'אין ברשימה מספרים חסומים' : 'אין מספרים ברשימה' };
+        }
         const raw = (Array.isArray(args.phones) ? args.phones : String(args.phones || '').split(/[\s,;:]+/)).map((x) => String(x).replace(/\D/g, '').replace(/^972/, '0')).filter(Boolean);
         const bad = raw.filter((x) => !/^0\d{8,9}$/.test(x));
         if (bad.length) throw new Error(`מספרים לא תקינים: ${bad.slice(0, 10).join(', ')}`);
@@ -554,14 +573,17 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         if (!phones.length) throw new Error('לאילו מספרים? (phones)');
         if (phones.length > 1000) throw new Error('עד 1000 מספרים בפעם אחת');
         const cost = Math.round(phones.length * PAID_TZINTUK_UNITS * 100) / 100;
-        const units = (await session(sys.token, fetchImpl).catch(() => ({ units: null }))).units;
+        const info = await session(sys.token, fetchImpl).catch(() => ({ units: null, system: '' }));
+        const units = info.units;
+        if (args.main_number) { if (!info.system) throw new Error('לא הצלחתי לקרוא את המספר הראשי של המערכת'); args = { ...args, caller_id: info.system }; }
+        const seconds = tzSeconds(args.seconds);
         if (units != null && units < cost) return { system: sys.name, phones: phones.length, cost_units: cost, units_now: units, not_enough: true, note: 'אין מספיק יחידות במערכת. אמור כמה יש וכמה צריך, ואל תשלח' };
-        if (args.confirmed !== true) return { needs_confirmation: true, system: sys.name, phones: phones.length, list: phones.slice(0, 20), cost_units: cost, units_now: units, ...(args.caller_id ? { caller_id: args.caller_id } : {}), note: 'אמור לכמה מספרים יישלח הצינתוק, כמה יחידות זה יעלה וכמה יש עכשיו, ושאל אם לשלוח. שלח עם confirmed=true רק אחרי אישור מפורש' };
-        const what = `צינתוק בתשלום ל-${phones.length} מספרים (${cost} יחידות)${args.caller_id ? ` מזיהוי ${args.caller_id}` : ''}`;
-        try { await phonesTzintuk(sys.token, phones, fetchImpl, args.caller_id); }
+        if (args.confirmed !== true) return { needs_confirmation: true, system: sys.name, ...(from || {}), phones: phones.length, numbers: phones.slice(0, 20), cost_units: cost, units_now: units, seconds, ...(args.caller_id ? { caller_id: args.caller_id } : {}), note: 'אמור לכמה מספרים יישלח הצינתוק (ואם מרשימה: מאיזו ואם כולם או רק החסומים), כמה יחידות זה יעלה, כמה יש עכשיו, כמה שניות ומאיזה זיהוי, ושאל אם לשלוח. שלח עם confirmed=true רק אחרי אישור מפורש' };
+        const what = `צינתוק בתשלום ל-${phones.length} מספרים${from ? ` מרשימה ${from.list}${from.only === 'blocked' ? ' (החסומים)' : from.only === 'active' ? ' (הפעילים)' : ''}` : ''} (${cost} יחידות, ${seconds} שניות)${args.caller_id ? ` מזיהוי ${args.caller_id}` : ''}`;
+        try { await phonesTzintuk(sys.token, phones, fetchImpl, args.caller_id, seconds); }
         catch (e) { await sysLog(env, { system: sys, kind: 'tzfail', detail: `${what}: ${String(e?.message || e).replace(/ הזיהוי היוצא[\s\S]*$/, '')}`, via, who }); throw e; }
         await sysLog(env, { system: sys, kind: 'tzintuk', detail: what, via, who });
-        return { sent: true, system: sys.name, phones: phones.length, cost_units: cost, units_before: units };
+        return { sent: true, system: sys.name, ...(from || {}), phones: phones.length, cost_units: cost, units_before: units, seconds };
       }
       if (name === 'list_tzintuk') {
         /** A tzintuk that Yemot refused is logged too, with what was asked and Yemot's answer. */
@@ -572,6 +594,7 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         const own = rulesOfSystem(sys);
         if (!args.caller_id && own.callerId) args = { ...args, caller_id: own.callerId };
         if (!own.tzintuk) throw new Error(`במערכת ${sys.name} לא מותר להוציא צינתוקים דרך העוזר. המנהל יכול לאפשר זאת בהגדרות המערכת`);
+        if (args.main_number) { const info = await session(sys.token, fetchImpl); if (!info.system) throw new Error('לא הצלחתי לקרוא את המספר הראשי של המערכת'); args = { ...args, caller_id: info.system }; }
         if (args.action === 'scheduled') { const tasks = await tzintukTasks(sys.token, fetchImpl); return { system: sys.name, scheduled: tasks, note: tasks.length ? 'אמור מתי כל צינתוק יצא ולאיזו רשימה' : 'אין צינתוקים מתוזמנים' }; }
         if (args.action === 'cancel') {
           if (args.confirmed !== true) return { needs_confirmation: true, task: args.task_id, note: 'אמור איזה צינתוק מתוזמן יבוטל, ובטל (confirmed=true) רק אחרי אישור מפורש' };
@@ -591,13 +614,13 @@ export function fileTools(env, { systems = [], system = null, admin = false, pho
         const l = lists.find((x) => x.name === String(args.list).trim());
         if (!l) throw new Error(`אין רשימה בשם ${args.list}. יש: ${lists.map((x) => x.name).join(', ')}`);
         const later = args.when ? tzintukTime(args.when, args.days) : null; // checked before asking: a wrong time is told now
-        if (args.confirmed !== true) return { needs_confirmation: true, system: sys.name, list: l.name, subscribers: l.subscribers, ...(later ? { when: later.text } : {}), ...(args.caller_id ? { caller_id: args.caller_id } : {}), note: later ? 'אמור לאיזו רשימה, כמה רשומים ומתי בדיוק יצא הצינתוק, ושאל אם לתזמן. תזמן עם confirmed=true רק אחרי אישור מפורש' : 'אמור לאיזו רשימה וכמה רשומים יקבלו צינתוק, ושאל אם לשלוח. שלח עם confirmed=true רק אחרי אישור מפורש' };
+        if (args.confirmed !== true) return { needs_confirmation: true, system: sys.name, list: l.name, subscribers: l.subscribers, ...(l.blocked ? { blocked_get_nothing: l.blocked } : {}), seconds: tzSeconds(args.seconds), ...(later ? { when: later.text } : {}), ...(args.caller_id ? { caller_id: args.caller_id } : {}), note: later ? 'אמור לאיזו רשימה, כמה רשומים ומתי בדיוק יצא הצינתוק, ושאל אם לתזמן. תזמן עם confirmed=true רק אחרי אישור מפורש' : 'אמור לאיזו רשימה וכמה רשומים יקבלו צינתוק, ושאל אם לשלוח. שלח עם confirmed=true רק אחרי אישור מפורש' };
         if (later) {
           const r = await tzTry(sys, `תזמון לרשימה ${l.name} ${later.text}${args.caller_id ? ` מזיהוי ${args.caller_id}` : ' בלי זיהוי יוצא'}`, () => scheduleTzintuk(sys.token, { list: l.name, when: args.when, days: args.days, skipHoly: args.skip_holy !== false, callerId: args.caller_id }, fetchImpl));
           await sysLog(env, { system: sys, kind: 'tzintuk', detail: `תזמון לרשימה ${l.name} ${r.when}`, via, who });
           return { scheduled: true, system: sys.name, list: l.name, subscribers_now: l.subscribers, when: r.when, task: r.task, skip_holy: args.skip_holy !== false, note: 'הצינתוק יוצא מהמערכת עצמה בזמן שנקבע. אפשר לראות (action=scheduled) ולבטל (action=cancel)' };
         }
-        const r = await tzTry(sys, `רשימה ${l.name} (${l.subscribers} רשומים)${args.caller_id ? ` מזיהוי ${args.caller_id}` : ' בלי זיהוי יוצא'}`, () => listTzintuk(sys.token, l.name, fetchImpl, args.caller_id));
+        const r = await tzTry(sys, `רשימה ${l.name} (${l.subscribers} רשומים)${args.caller_id ? ` מזיהוי ${args.caller_id}` : ' בלי זיהוי יוצא'}`, () => listTzintuk(sys.token, l.name, fetchImpl, args.caller_id, args.seconds));
         await sysLog(env, { system: sys, kind: 'tzintuk', detail: `רשימה ${l.name} (${l.subscribers} רשומים)`, via, who });
         return { sent: true, system: sys.name, list: l.name, subscribers: l.subscribers, calls: r.callsCount ?? undefined };
       }

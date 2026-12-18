@@ -52,10 +52,13 @@ export async function systemLists(token, fetchImpl = fetch) {
 
 /** Cost of a tzintuk to phone numbers directly (not through a list): units per number. */
 export const PAID_TZINTUK_UNITS = 0.1;
+/** How long a tzintuk rings: 16 seconds unless asked for less (1 to 16). */
+export const TZ_SECONDS = 16;
+export const tzSeconds = (s) => Math.max(1, Math.min(TZ_SECONDS, Math.round(Number(s) || TZ_SECONDS)));
 /** A paid tzintuk straight to phone numbers (each costs units). phones: ['05…']. */
-export async function phonesTzintuk(token, phones, fetchImpl = fetch, callerId = '') {
+export async function phonesTzintuk(token, phones, fetchImpl = fetch, callerId = '', seconds = TZ_SECONDS) {
   const cid = cleanCid(callerId);
-  const d = await api('RunTzintuk', { token, phones: phones.join(':'), TzintukTimeOut: '9', ...(cid ? { callerId: cid } : {}) }, fetchImpl);
+  const d = await api('RunTzintuk', { token, phones: phones.join(':'), TzintukTimeOut: String(tzSeconds(seconds)), ...(cid ? { callerId: cid } : {}) }, fetchImpl);
   if (d.responseStatus !== 'OK') throw new Error(cidError(d, 'הצינתוק לא נשלח'));
   return d;
 }
@@ -72,9 +75,9 @@ const cidError = (d, what) => `ימות המשיח: ${d.message || what}${/calle
 /** A caller id as Yemot takes it: digits only (043-132739 -> 043132739). */
 const cleanCid = (c) => String(c ?? '').replace(/[^\d]/g, '');
 
-export async function listTzintuk(token, list, fetchImpl = fetch, callerId = '') {
+export async function listTzintuk(token, list, fetchImpl = fetch, callerId = '', seconds = TZ_SECONDS) {
   const cid = cleanCid(callerId);
-  const d = await api('RunTzintuk', { token, phones: `tzl:${list}`, TzintukTimeOut: '9', ...(cid ? { callerId: cid } : {}) }, fetchImpl);
+  const d = await api('RunTzintuk', { token, phones: `tzl:${list}`, TzintukTimeOut: String(tzSeconds(seconds)), ...(cid ? { callerId: cid } : {}) }, fetchImpl);
   if (d.responseStatus !== 'OK') throw new Error(cidError(d, 'הצינתוק לא נשלח'));
   return d;
 }
