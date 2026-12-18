@@ -13,7 +13,7 @@ import { playCopy, recentTakes, saveTake, systemsFor, transcribeTake } from './f
 import { pendingDrafts } from './drafts.js';
 import { runningWork, untoldWork } from './jobs.js';
 import { convKey, historyOf } from './memory.js';
-import { listReports, quotaAlert } from './reports.js';
+import { listReports, quotaAlert, quotaOk } from './reports.js';
 import { afterRegister, rememberExtension, untold } from './tzintuk.js';
 import { untoldAnswers } from './reports.js';
 import { listOf } from './data.js';
@@ -267,6 +267,7 @@ async function onQuestion(c, { n, value }) {
     ON CONFLICT DO NOTHING`, callId, name, c.phone, row.question.slice(0, 4000), row.answer, row.status, row.error, Date.now() - t0, row.tokens, nowSec(), keep ? path : null, row.speaker || null,
   convKey(callId, c.conv.from_id), row.hidden ? 1 : null);
   await run(env, `UPDATE ai_calls SET busy = NULL WHERE call_id = ? AND busy = ?`, callId, n);
+  if (row.status === 'ok') { const p = quotaOk(env); if (c.ctx?.waitUntil) c.ctx.waitUntil(p); else await p; }
   if (row.status === 'ok' && cfg.voice === 'gemini' && token) {
     // A Gemini voice: the whole reply (the answer and what follows it) is spoken by a TTS model and uploaded to
     // Yemot. On any failure Yemot reads the text.

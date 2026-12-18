@@ -2693,4 +2693,11 @@ test('Gemini out of money (429 spending cap): the client is told the quota ran o
   assert.equal(mails[0].to, 'boss@example.com');
   assert.match(mails[0].html, /aistudio\.google\.com\/spend/);
   assert.match(mails[0].html, /spending cap/);
+  // Gemini answers again: armed again, and the next time it runs out there is a new mail
+  setMailer(async (e, m) => { mails.push(m); });
+  const ok = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'בסדר' }] } }] }));
+  await handleEmail(env, { from: 'dan@example.com', subject: 'שאלה', text: 'מה שלומך', authOk: true, attachments: [] }, { reply: async (m) => replies.push(m), fetchImpl: ok });
+  await handleEmail(env, { from: 'dan@example.com', subject: 'שאלה', text: 'מה שלומך', authOk: true, attachments: [] }, { reply: async (m) => replies.push(m), fetchImpl: f });
+  setMailer(null);
+  assert.equal(mails.length, 2);
 });

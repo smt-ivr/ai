@@ -163,14 +163,13 @@ export async function myReports(env, phone) {
 
 export const QUOTA_LINK = 'https://aistudio.google.com/spend';
 /**
- * Gemini is out of money or quota: the admin gets one mail about it (again after 6 hours if it goes on), with the
- * link to raise the cap. Anything else: nothing. Never throws.
+ * Gemini is out of money or quota: the admin gets one mail about it, with the link to raise the cap. Only one, until
+ * Gemini answers properly again (quotaOk), and then the next time it runs out mails again. Anything else: nothing. Never throws.
  */
 export async function quotaAlert(env, e, where = '') {
   try {
     if (!quotaHit(e)) return false;
-    const last = Number(await getSetting(env, 'quotaAlertAt')) || 0;
-    if (nowSec() - last < 6 * 3600) return false;
+    if (await getSetting(env, 'quotaAlertAt')) return false; // already told: once, until Gemini answers again
     await putSetting(env, 'quotaAlertAt', String(nowSec()));
     const to = await adminEmails(env);
     if (!to.length || !mailer) return false;
@@ -185,4 +184,9 @@ export async function quotaAlert(env, e, where = '') {
     }
     return true;
   } catch (err) { console.error('[ivr-ai] quota alert', err?.message || err); return false; }
+}
+
+/** Gemini answered properly: the quota alert is armed again for the next time. Never throws. */
+export async function quotaOk(env) {
+  try { if (await getSetting(env, 'quotaAlertAt')) await run(env, `DELETE FROM ai_settings WHERE key = 'quotaAlertAt'`); } catch { /* not important */ }
 }

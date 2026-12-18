@@ -12,7 +12,7 @@ import { base64 } from './yemot.js';
 import { convKey, historyOf } from './memory.js';
 import { clientFiles } from './ivr.js';
 import { blockText, mailGuard } from './mailguard.js';
-import { cardHtml, quotaAlert, replyText, reportIdOf, untoldAnswers } from './reports.js';
+import { cardHtml, quotaAlert, quotaOk, replyText, reportIdOf, untoldAnswers } from './reports.js';
 import { untold } from './tzintuk.js';
 
 
@@ -146,6 +146,7 @@ export async function handleEmail(env, parsed, { reply, ctx, fetchImpl = fetch }
     await quotaAlert(env, e, 'מייל');
     row = { status: 'error', tokens: 0, error: String(e?.message || e).slice(0, 500) };
   }
+  if (row.status === 'ok') await quotaOk(env);
   // the mail is part of the client's conversations (memory, the admin page), like a question by phone
   const question = `${parsed.subject ? `${parsed.subject}: ` : ''}${String(parsed.text || '').replace(/\n>.*$/gs, '').trim()}`.slice(0, 4000) || '(מייל)';
   await run(env, `INSERT INTO ai_messages (call_id, q_name, phone, question, answer, status, error, ms, tokens, at, conv, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,

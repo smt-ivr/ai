@@ -3,7 +3,7 @@
 import { checkToken, HttpError } from './auth.js';
 import { all, first, geminiKey, getConfig, getSetting, nowSec, putSetting, run } from './data.js';
 import { AiError, listModels } from './gemini.js';
-import { quotaAlert } from './reports.js';
+import { quotaAlert, quotaOk } from './reports.js';
 
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
 const HISTORY = 40; // messages sent back to the model with each question
@@ -108,6 +108,7 @@ async function send(env, chat, b, ctx, fetchImpl) {
       if (!answer.trim()) throw new Error(`Gemini לא החזיר תשובה${finish ? ` (${finish})` : ''}`);
       const src = [...sources].slice(0, 12).map(([url, title]) => ({ url, title }));
       const r = await run(env, `INSERT INTO ai_chat_msgs (chat_id, role, text, sources, model, tokens, at) VALUES (?, 'model', ?, ?, ?, ?, ?)`, chat.id, answer, src.length ? JSON.stringify(src) : null, model, tokens, nowSec());
+      await quotaOk(env);
       await emit({ done: true, id: r.meta?.last_row_id ?? null, sources: src, model, cut: finish === 'MAX_TOKENS' });
     } catch (e) {
       const msg = String(e?.message || e);
