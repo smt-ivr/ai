@@ -70,7 +70,7 @@ export async function tzintukEntries(token, list, fetchImpl = fetch) {
   return rows.map((e) => ({ phone: phoneOf(e.phone), name: e.name || undefined, ...(e.active === false || e.active === '0' ? { blocked: true } : {}) })).filter((e) => e.phone);
 }
 /** A free tzintuk to everyone on a list of the system. */
-const CID_NOTE = ' הזיהוי היוצא (caller_id) צריך להיות מספר מאושר במערכת: בדוק בהנחיות המערכת מאיזה זיהוי שולחים לכל רשימה, ואם לא כתוב שם, שאל את המשתמש.';
+const CID_NOTE = ' הזיהוי היוצא (caller_id) צריך להיות מספר מאושר במערכת: בדוק בהנחיות המערכת מאיזה זיהוי שולחים לכל רשימה (ברירת המחדל היא המספר הראשי של המערכת), ואם עדיין לא ברור, שאל את המשתמש.';
 const cidError = (d, what) => `ימות המשיח: ${d.message || what}${/caller|זיהוי/i.test(d.message || '') ? CID_NOTE : ''}`;
 /** A caller id as Yemot takes it: digits only (043-132739 -> 043132739). */
 const cleanCid = (c) => String(c ?? '').replace(/[^\d]/g, '');

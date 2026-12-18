@@ -2742,9 +2742,13 @@ test('units and a paid tzintuk to numbers: the cost and the balance told first, 
   assert.deepEqual([ask2.phones, ask2.seconds, ask2.caller_id, ask2.needs_confirmation], [1, 8, '0770000000', true]);
   await fns.run('phone_tzintuk', { list: '1', only: 'blocked', seconds: 30, main_number: true, confirmed: true });
   assert.deepEqual([rung[1].phones, rung[1].TzintukTimeOut, rung[1].callerId], ['0501000003', '16', '0770000000']); // 30 -> at most 16
-  // the free list tzintuk: 16 seconds, or fewer when asked
+  // the free list tzintuk: 16 seconds, or fewer when asked; from the main number unless another is asked for
   await fns.run('list_tzintuk', { list: '1', seconds: 5, confirmed: true });
-  assert.deepEqual([rung[2].phones, rung[2].TzintukTimeOut], ['tzl:1', '5']);
+  assert.deepEqual([rung[2].phones, rung[2].TzintukTimeOut, rung[2].callerId], ['tzl:1', '5', '0770000000']);
+  await fns.run('list_tzintuk', { list: '1', caller_id: '03-1234567', confirmed: true });
+  assert.equal(rung[3].callerId, '031234567');
+  await fns.run('phone_tzintuk', { phones: ['0501112222'], confirmed: true });
+  assert.equal(rung[4].callerId, '0770000000'); // paid too: the main number by default
 });
 
 test('costs: each Gemini reply is counted for the client of the request (text, audio, out with thinking); the report and a money limit', async () => {
