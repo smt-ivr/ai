@@ -56,8 +56,12 @@ export const PAID_TZINTUK_UNITS = 0.1;
 export const TZ_SECONDS = 16;
 export const tzSeconds = (s) => Math.max(1, Math.min(TZ_SECONDS, Math.round(Number(s) || TZ_SECONDS)));
 /** A paid tzintuk straight to phone numbers (each costs units). phones: ['05…']. */
-/** Pressing 1 on answering moves the caller to this extension ('' = nothing happens). */
-const onAnswer = (folder) => (folder ? { onAnswerTransferToFolder: `/${String(folder).replace(/^\/+|\/+$/g, '')}/` } : {});
+/**
+ * Answering a tzintuk: '' = it cannot be answered at all; 'main' = answering and pressing 1 goes in as a call
+ * to the system's number (the main extension); a folder = to that extension. (Yemot: sayInfoOnAnswer makes it
+ * answerable, onAnswerTransferToFolder works only with it.)
+ */
+const onAnswer = (to) => (!to ? {} : to === 'main' ? { sayInfoOnAnswer: 'true' } : { sayInfoOnAnswer: 'true', onAnswerTransferToFolder: `/${String(to).replace(/^\/+|\/+$/g, '')}/` });
 export async function phonesTzintuk(token, phones, fetchImpl = fetch, callerId = '', seconds = TZ_SECONDS, transfer = '') {
   const cid = cleanCid(callerId);
   const d = await api('RunTzintuk', { token, phones: phones.join(':'), TzintukTimeOut: String(tzSeconds(seconds)), ...onAnswer(transfer), ...(cid ? { callerId: cid } : {}) }, fetchImpl);
@@ -236,4 +240,45 @@ export async function writeExtIni(token, path, contents, fetchImpl = fetch) {
 export async function readExtIni(token, path, fetchImpl = fetch) {
   const d = await api('GetTextFile', { token, what: `ivr2:${path ? `${path}/` : ''}ext.ini` }, fetchImpl).catch(() => ({}));
   return d.responseStatus === 'OK' ? String(d.contents ?? '') : null;
+}
+
+// ------------------------------------------------------------------ a phone book file (phone=name per line), e.g. EnterID/EnterIDValName.ini
+export async function readTextFile(token, path, fetchImpl = fetch) {
+  const d = await api('GetTextFile', { token, what: `ivr2:${path}` }, fetchImpl);
+  if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || `לא הצלחתי לקרוא את ${path}`}`);
+  return String(d.contents ?? '');
+}
+export async function writeTextFile(token, path, contents, fetchImpl = fetch) {
+  const d = await api('UploadTextFile', { token, what: `ivr2:${path}`, contents }, fetchImpl);
+  if (d.responseStatus !== 'OK') throw new Error(`ימות המשיח: ${d.message || `לא הצלחתי לשמור את ${path}`}`);
+}
+const bookPhone = (x) => { const p = String(x || '').replace(/[\s-]/g, '').replace(/^\+?972/, '0'); return /^0\d{8,9}$/.test(p) ? p : null; };
+/**
+ * The lines of a phone book: each { phone, name } with the line it came from. "phone=name" is the right form;
+ * "name=phone" (written the other way round) is read too, and marked reversed. Other lines are kept as they are.
+ */
+export function parsePhoneBook(text) {
+  const entries = [], other = [];
+  String(text || '').split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim()) return;
+    const eq = line.indexOf('=');
+    const a = eq < 0 ? line : line.slice(0, eq), b = eq < 0 ? '' : line.slice(eq + 1);
+    if (bookPhone(a)) entries.push({ phone: bookPhone(a), name: b.trim(), line: i });
+    else if (bookPhone(b)) entries.push({ phone: bookPhone(b), name: a.trim(), line: i, reversed: true });
+    else other.push(i);
+  });
+  return { entries, other, lines: String(text || '').split(/\r?\n/) };
+}
+/** Adds a name (or renames the phone's line), or removes the phone's lines. Returns the new text. */
+export function editPhoneBook(text, { phone, name = '', remove = false }) {
+  const book = parsePhoneBook(text);
+  const mine = new Set(book.entries.filter((e) => e.phone === phone).map((e) => e.line));
+  const lines = book.lines.filter((l, i) => !mine.has(i) || (!remove && i === Math.min(...mine)));
+  if (!remove) {
+    const line = `${phone}=${String(name).replace(/[\r\n=]/g, ' ').trim()}`;
+    const at = mine.size ? lines.indexOf(book.lines[Math.min(...mine)]) : -1;
+    if (at >= 0) lines[at] = line;
+    else { while (lines.length && !lines[lines.length - 1].trim()) lines.pop(); lines.push(line); }
+  }
+  return lines.join('\n').replace(/\n*$/, '\n');
 }

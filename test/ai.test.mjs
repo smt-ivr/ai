@@ -2745,18 +2745,20 @@ test('units and a paid tzintuk to numbers: the cost and the balance told first, 
   // the free list tzintuk: 16 seconds, or fewer when asked; from the main number unless another is asked for
   await fns.run('list_tzintuk', { list: '1', seconds: 5, transfer_to: "5/2", confirmed: true });
   assert.deepEqual([rung[2].phones, rung[2].TzintukTimeOut, rung[2].callerId, rung[2].onAnswerTransferToFolder], ['tzl:1', '5', '0770000000', '/5/2/']);
-  assert.equal(rung[1].onAnswerTransferToFolder, undefined); // "none": pressing 1 does nothing
-  // not asked where pressing 1 goes: not sent, the AI is told to ask
-  const n = rung.length;
-  const notAsked = await fns.run('list_tzintuk', { list: '1', confirmed: true });
-  assert.equal(notAsked.needs_confirmation, true);
-  assert.match(notAsked.ask_first, /מקישים 1/);
-  assert.equal((await fns.run('phone_tzintuk', { phones: ['0501112222'], confirmed: true })).needs_confirmation, true);
-  assert.equal(rung.length, n);
+  assert.equal(rung[2].sayInfoOnAnswer, 'true'); // answerable, then to 5/2
+  assert.deepEqual([rung[1].sayInfoOnAnswer, rung[1].onAnswerTransferToFolder], [undefined, undefined]); // "none": cannot be answered
+  await fns.run('list_tzintuk', { list: '1', transfer_to: 'main', confirmed: true });
+  const mainOne = rung.at(-1);
+  assert.deepEqual([mainOne.sayInfoOnAnswer, mainOne.onAnswerTransferToFolder], ['true', undefined]); // answerable, to the main extension
+  // optional: without it the tzintuk is sent, and cannot be answered
+  const plain = await fns.run('list_tzintuk', { list: '1', confirmed: true });
+  assert.equal(plain.sent, true);
+  assert.deepEqual([rung.at(-1).sayInfoOnAnswer, rung.at(-1).onAnswerTransferToFolder], [undefined, undefined]);
+  assert.match((await fns.run('list_tzintuk', { list: '1' })).optional, /לא חובה/);
   await fns.run('list_tzintuk', { list: '1', caller_id: '03-1234567', transfer_to: "none", confirmed: true });
-  assert.equal(rung[3].callerId, '031234567');
+  assert.equal(rung.at(-1).callerId, '031234567');
   await fns.run('phone_tzintuk', { phones: ['0501112222'], transfer_to: "none", confirmed: true });
-  assert.equal(rung[4].callerId, '0770000000'); // paid too: the main number by default
+  assert.equal(rung.at(-1).callerId, '0770000000'); // paid too: the main number by default
 });
 
 test('costs: each Gemini reply is counted for the client of the request (text, audio, out with thinking); the report and a money limit', async () => {
@@ -2794,4 +2796,44 @@ test('costs: each Gemini reply is counted for the client of the request (text, a
   assert.equal(await overBudget(env, '0501230000'), null);
   await env.DB.prepare(`UPDATE ai_phones SET money_day = 4`).run();
   assert.match(await overBudget(env, '0501230000'), /היומית/);
+});
+
+test('phone book (EnterIDValName.ini): counted with odd lines, a name added or changed and removed only when confirmed, a paid tzintuk to everyone in it', async () => {
+  const { env } = await setup();
+  let file = '\n0501000001=ראובן\n0501000002=שמעון\nלוי=0501000003\nהרשימה הישנה\n0501000001=ראובן\n';
+  const rung = [], wrote = [];
+  const f = async (url) => {
+    const u = new URL(url); const action = u.pathname.split('/').pop(); const q = Object.fromEntries(u.searchParams);
+    if (action === 'GetSession') return new Response(JSON.stringify({ responseStatus: 'OK', username: '0770000000', units: 50 }));
+    if (action === 'GetTextFile') return new Response(JSON.stringify(q.what === 'ivr2:EnterID/EnterIDValName.ini' ? { responseStatus: 'OK', contents: file } : { responseStatus: 'ERROR', message: 'not found' }));
+    if (action === 'UploadTextFile') { wrote.push(q.what); file = q.contents; return new Response('{"responseStatus":"OK"}'); }
+    if (action === 'RunTzintuk') { rung.push(q); return new Response('{"responseStatus":"OK"}'); }
+    return new Response('{"responseStatus":"OK"}');
+  };
+  await env.DB.prepare(`INSERT INTO ai_systems (name, token, emails, phones, rules, created_at, updated_at) VALUES ('נקודה', 'sys:pw', '', '', '{"tzintuk":true}', 1, 1)`).run();
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, system_ids, created_at, updated_at) VALUES ('0501230000', 'לקוח', '1', 1, 1)`).run();
+  const { systemsFor } = await import('../src/files.js');
+  const fns = callFunctions(env, { cfg: { webSearch: false }, phone: '0501230000', callId: 'c1', systems: await systemsFor(env, { phone: '0501230000' }), fetchImpl: f });
+  const show = await fns.run('phone_book', {});
+  assert.deepEqual([show.people, show.duplicates, show.reversed_lines, show.lines_without_phone], [3, 1, 1, 1]);
+  assert.equal((await fns.run('phone_book', { search: 'שמעון' })).entries[0].phone, '0501000002');
+  await assert.rejects(fns.run('phone_book', { file: 'EnterID/ext.ini' }), /לא קובץ הגדרות/);
+  // add: asked first, then written; the other lines stay as they were
+  assert.equal((await fns.run('phone_book', { action: 'add', phone: '050-100-0009', name: 'יהודה' })).needs_confirmation, true);
+  assert.equal(wrote.length, 0);
+  const add = await fns.run('phone_book', { action: 'add', phone: '050-100-0009', name: 'יהודה', confirmed: true });
+  assert.deepEqual([add.done, add.people_now, wrote[0]], [true, 4, 'ivr2:EnterID/EnterIDValName.ini']);
+  assert.match(file, /0501000009=יהודה\n$/);
+  assert.match(file, /הרשימה הישנה/);
+  // a name changed in its own line; a phone removed (all its lines)
+  assert.match((await fns.run('phone_book', { action: 'add', phone: '0501000002', name: 'שמעון כהן' })).note, /כבר רשום/);
+  await fns.run('phone_book', { action: 'add', phone: '0501000002', name: 'שמעון כהן', confirmed: true });
+  assert.match(file, /^\n0501000001=ראובן\n0501000002=שמעון כהן\n/);
+  await fns.run('phone_book', { action: 'remove', phone: '0501000001', confirmed: true });
+  assert.doesNotMatch(file, /0501000001/);
+  // a paid tzintuk to everyone in the book (each number once)
+  const ask = await fns.run('phone_tzintuk', { phone_book: true });
+  assert.deepEqual([ask.phones, ask.phone_book, ask.cost_units], [3, 'EnterID/EnterIDValName.ini', 0.3]);
+  await fns.run('phone_tzintuk', { phone_book: true, confirmed: true });
+  assert.equal(rung[0].phones.split(':').sort().join(':'), ['0501000002', '0501000003', '0501000009'].join(':'));
 });
