@@ -2670,3 +2670,27 @@ test('ask: an empty answer after the tools ran gets one more round instead of fa
   assert.equal(r.text, 'מוכן');
   assert.equal(n, 3);
 });
+
+test('Gemini out of money (429 spending cap): the client is told the quota ran out, the admin gets one mail with the link', async () => {
+  const { env } = await setup();
+  const { setMailer } = await import('../src/reports.js');
+  const { handleEmail } = await import('../src/email.js');
+  const { AiError, isQuota, QUOTA_TEXT } = await import('../src/gemini.js');
+  assert.ok(!isQuota('Gemini 429: Quota exceeded for metric generate_content requests per minute')); // waits a minute: not this
+  assert.ok(new AiError('Gemini 429: You exceeded your current quota, please check your plan and billing details.').quota);
+  const mails = [];
+  setMailer(async (e, m) => { mails.push(m); });
+  await putSetting(env, 'cfg', JSON.stringify({ adminPhones: ['0501110000'] }));
+  await env.DB.prepare(`INSERT INTO ai_phones (phone, name, emails, created_at, updated_at) VALUES ('0505552222', 'דן', 'dan@example.com', 1, 1), ('0501110000', 'המנהל', 'boss@example.com', 1, 1)`).run();
+  const f = async () => new Response(JSON.stringify({ error: { code: 429, message: 'Your project has exceeded its monthly spending cap. Please go to AI Studio at https://aistudio.google.com/spend to manage your project spend cap.' } }), { status: 429 });
+  const replies = [];
+  for (let i = 0; i < 2; i++) await handleEmail(env, { from: 'dan@example.com', subject: 'שאלה', text: 'מה שלומך', authOk: true, attachments: [] }, { reply: async (m) => replies.push(m), fetchImpl: f });
+  setMailer(null);
+  assert.equal(replies.length, 2);
+  assert.ok(replies[0].html.includes(QUOTA_TEXT));
+  assert.doesNotMatch(replies[0].html, /הבקשה לא בוצעה/);
+  assert.equal(mails.length, 1); // once, not for every question
+  assert.equal(mails[0].to, 'boss@example.com');
+  assert.match(mails[0].html, /aistudio\.google\.com\/spend/);
+  assert.match(mails[0].html, /spending cap/);
+});

@@ -6,14 +6,14 @@
 // highest name present. Answers are saved per (ApiCallId, name): a repeated request answers the same
 // way without asking Gemini again, and the earlier questions of the call are the AI's history.
 import { all, first, geminiKey, getConfig, getKey, getPhone, init, normalizePhone, nowSec, rulesOf, run, speakPer, usedQuestions } from './data.js';
-import { aboutTheService, ask, offTopicText, onTopic, shorten, speak } from './gemini.js';
+import { aboutTheService, ask, offTopicText, onTopic, QUOTA_TEXT, quotaHit, shorten, speak } from './gemini.js';
 import { forgetJar } from './web.js';
 import { closeBrowser } from './browser.js';
 import { playCopy, recentTakes, saveTake, systemsFor, transcribeTake } from './files.js';
 import { pendingDrafts } from './drafts.js';
 import { runningWork, untoldWork } from './jobs.js';
 import { convKey, historyOf } from './memory.js';
-import { listReports } from './reports.js';
+import { listReports, quotaAlert } from './reports.js';
 import { afterRegister, rememberExtension, untold } from './tzintuk.js';
 import { untoldAnswers } from './reports.js';
 import { listOf } from './data.js';
@@ -255,6 +255,7 @@ async function onQuestion(c, { n, value }) {
     }
   } catch (e) {
     console.error('[ivr-ai] answer', e?.message || e);
+    if (quotaHit(e)) { const p = quotaAlert(env, e, 'שיחת טלפון'); if (c.ctx?.waitUntil) c.ctx.waitUntil(p); else await p; }
     row = { status: 'error', question: record ? '(הקלטה)' : value, answer: '', error: String(e?.message || e).slice(0, 500), tokens: 0 };
   }
   // a login was sent: hide what the caller said (password …) in the log, and keep no recording of it
@@ -408,6 +409,7 @@ async function after(c, n, row) {
   if (row.status !== 'ok') {
     // Google's safety filter refused the question: not a fault, the caller is told so and may ask another
     if (REFUSED.test(row.error || '')) return listen(c, [T.refused, cfg.nextPrompt], n + 1);
+    if (quotaHit(row.error)) return endCall([QUOTA_TEXT]); // asking again will not help
     const errors = (await first(env, `SELECT COUNT(*) AS n FROM ai_messages WHERE call_id = ? AND status = 'error' AND error NOT LIKE '%SAFETY%' AND error NOT LIKE '%PROHIBITED%' AND error NOT LIKE '%BLOCKLIST%' AND error NOT LIKE '%חסם%' AND error NOT LIKE '%נעצר באמצע%'`, callId)).n;
     if (errors >= 2) return endCall([T.errorEnd]);
     return listen(c, [T.error, cfg.nextPrompt], n + 1);

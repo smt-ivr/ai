@@ -1,7 +1,8 @@
 // Messages to the admin: a caller (by phone or e-mail) asks to pass something on ("tell Shimi …"), or the AI
 // finds something real that is missing or broken. Each is kept (the admin page and the admin's phone show
 // them) and mailed to the admin with the details. The same subject from the same client is sent once a day.
-import { all, first, getConfig, listOf, nowSec, run, TZ } from './data.js';
+import { all, first, getConfig, getSetting, listOf, nowSec, putSetting, run, TZ } from './data.js';
+import { quotaHit } from './gemini.js';
 
 let mailer = null;
 /** The host's mail service: (env, { to, subject, html, text, attachments? }) => Promise. */
@@ -158,4 +159,30 @@ export async function untoldAnswers(env, phone) {
 export async function myReports(env, phone) {
   return (await all(env, `SELECT id, subject, details, status, answer, at, answer_at FROM ai_reports WHERE phone = ? ORDER BY id DESC LIMIT 10`, phone))
     .map((r) => ({ id: r.id, when: when(r.at), subject: r.subject, status: r.status === 'done' ? 'טופל' : 'פתוח', answer: r.answer || null, answered: r.answer_at ? when(r.answer_at) : null }));
+}
+
+export const QUOTA_LINK = 'https://aistudio.google.com/spend';
+/**
+ * Gemini is out of money or quota: the admin gets one mail about it (again after 6 hours if it goes on), with the
+ * link to raise the cap. Anything else: nothing. Never throws.
+ */
+export async function quotaAlert(env, e, where = '') {
+  try {
+    if (!quotaHit(e)) return false;
+    const last = Number(await getSetting(env, 'quotaAlertAt')) || 0;
+    if (nowSec() - last < 6 * 3600) return false;
+    await putSetting(env, 'quotaAlertAt', String(nowSec()));
+    const to = await adminEmails(env);
+    if (!to.length || !mailer) return false;
+    const detail = e?.detail || String(e?.message || e);
+    const text = 'Google עצר את הבקשות ל-Gemini כי הפרויקט הגיע לתקרת ההוצאה (או למכסה). עד שזה יטופל, השלוחה לא עונה: מי שמתקשר שומע שהמכסה נגמרה, ומי שכותב במייל מקבל הודעה כזו.\n\nכדי לתקן: היכנסו ל-AI Studio, בעמוד Spend, והגדילו את תקרת ההוצאה החודשית (או בדקו את אמצעי התשלום).';
+    for (const addr of to) {
+      await sendMail(env, {
+        to: addr, subject: 'המכסה של Gemini נגמרה: השלוחה לא עונה',
+        html: cardHtml('המכסה של Gemini נגמרה', [['מתי', when(nowSec())], ['איפה', where], ['השגיאה', detail]], text, { badge: 'תקלה', button: ['לתיקון ב-AI Studio', QUOTA_LINK] }),
+        text: `${text}\n\n${QUOTA_LINK}\n\nהשגיאה: ${detail}`,
+      }).catch((err) => console.error('[ivr-ai] quota mail', err?.message || err));
+    }
+    return true;
+  } catch (err) { console.error('[ivr-ai] quota alert', err?.message || err); return false; }
 }

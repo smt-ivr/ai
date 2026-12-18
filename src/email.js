@@ -4,7 +4,7 @@
 // kept as the client's takes, so they are there by phone too. The admin's address (of an admin phone) gets the
 // admin tools, only when the mail passed the sender checks (DKIM/DMARC), since a From line alone can be forged.
 import { first, geminiKey, getConfig, listOf, moveClients, nowSec, phoneOfEmail, rulesOf, run, usedQuestions } from './data.js';
-import { aboutTheService, ask, nowText, offTopicText, onTopic } from './gemini.js';
+import { aboutTheService, ask, nowText, offTopicText, onTopic, quotaHit } from './gemini.js';
 import { ADMIN_NOTE, CALL_NOTE, callFunctions, priorityNote, userNote } from './tools.js';
 import { saveMailTakes, systemsFor } from './files.js';
 import { draftAudio } from './drafts.js';
@@ -12,7 +12,7 @@ import { base64 } from './yemot.js';
 import { convKey, historyOf } from './memory.js';
 import { clientFiles } from './ivr.js';
 import { blockText, mailGuard } from './mailguard.js';
-import { cardHtml, replyText, reportIdOf, untoldAnswers } from './reports.js';
+import { cardHtml, quotaAlert, replyText, reportIdOf, untoldAnswers } from './reports.js';
 import { untold } from './tzintuk.js';
 
 
@@ -142,7 +142,8 @@ export async function handleEmail(env, parsed, { reply, ctx, fetchImpl = fetch }
       if (!ok) { answer = offTopicText(rules.topics); fns.state.attachments.length = 0; }
     }
   } catch (e) {
-    answer = `הבקשה לא בוצעה: ${e?.message || e}`;
+    answer = quotaHit(e) ? String(e.message) : `הבקשה לא בוצעה: ${e?.message || e}`;
+    await quotaAlert(env, e, 'מייל');
     row = { status: 'error', tokens: 0, error: String(e?.message || e).slice(0, 500) };
   }
   // the mail is part of the client's conversations (memory, the admin page), like a question by phone

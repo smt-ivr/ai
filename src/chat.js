@@ -2,7 +2,8 @@
 // the same login as the admin page. Conversations are kept in ai_chats / ai_chat_msgs; answers stream as they come.
 import { checkToken, HttpError } from './auth.js';
 import { all, first, geminiKey, getConfig, getSetting, nowSec, putSetting, run } from './data.js';
-import { listModels } from './gemini.js';
+import { AiError, listModels } from './gemini.js';
+import { quotaAlert } from './reports.js';
 
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
 const HISTORY = 40; // messages sent back to the model with each question
@@ -79,7 +80,7 @@ async function send(env, chat, b, ctx, fetchImpl) {
       if (res.status === 400 && search) res = await call(false); // a model without search
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        throw new Error(`Gemini ${res.status}: ${d?.error?.message || res.statusText}`);
+        throw new AiError(`Gemini ${res.status}: ${d?.error?.message || res.statusText}`);
       }
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -110,6 +111,7 @@ async function send(env, chat, b, ctx, fetchImpl) {
       await emit({ done: true, id: r.meta?.last_row_id ?? null, sources: src, model, cut: finish === 'MAX_TOKENS' });
     } catch (e) {
       const msg = String(e?.message || e);
+      await quotaAlert(env, e, 'צ\'אט באתר');
       await run(env, `INSERT INTO ai_chat_msgs (chat_id, role, text, model, error, at) VALUES (?, 'model', ?, ?, 1, ?)`, chat.id, answer ? `${answer}\n\n[נקטע: ${msg}]` : msg, model, nowSec()).catch(() => {});
       await emit({ error: msg }).catch(() => {});
     } finally {

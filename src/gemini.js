@@ -9,7 +9,19 @@ function fromBase64(text) {
 // together with fixed rules that make the answer fit a phone call (plain text, short, read aloud).
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
 
-export class AiError extends Error {}
+/** What the caller hears when the Gemini project is out of money or quota (the admin is mailed too). */
+export const QUOTA_TEXT = 'המכסה של שירות ה-AI נגמרה, ולכן אי אפשר לענות כרגע. המנהל קיבל הודעה על כך. נסו שוב מאוחר יותר';
+/** A 429 that will not pass by waiting a minute: the monthly spending cap, or the plan's quota (not a per-minute limit). */
+export const isQuota = (msg) => /\b429\b/.test(msg) && /spending cap|exceeded your current quota|billing|prepay|credits? (are )?(depleted|exhausted)/i.test(msg) && !/per minute/i.test(msg);
+export class AiError extends Error {
+  constructor(message) {
+    const quota = isQuota(String(message || ''));
+    super(quota ? QUOTA_TEXT : message);
+    if (quota) { this.quota = true; this.detail = String(message).slice(0, 500); }
+  }
+}
+/** True for the quota error (also after it was turned into text and stored). */
+export const quotaHit = (e) => !!e?.quota || String(e?.message || e || '').includes(QUOTA_TEXT);
 
 /** The full system instruction sent to the model. */
 /** The date and time now in Israel, in words: the AI has no clock of its own. */
