@@ -56,9 +56,11 @@ export const PAID_TZINTUK_UNITS = 0.1;
 export const TZ_SECONDS = 16;
 export const tzSeconds = (s) => Math.max(1, Math.min(TZ_SECONDS, Math.round(Number(s) || TZ_SECONDS)));
 /** A paid tzintuk straight to phone numbers (each costs units). phones: ['05…']. */
-export async function phonesTzintuk(token, phones, fetchImpl = fetch, callerId = '', seconds = TZ_SECONDS) {
+/** Pressing 1 on answering moves the caller to this extension ('' = nothing happens). */
+const onAnswer = (folder) => (folder ? { onAnswerTransferToFolder: `/${String(folder).replace(/^\/+|\/+$/g, '')}/` } : {});
+export async function phonesTzintuk(token, phones, fetchImpl = fetch, callerId = '', seconds = TZ_SECONDS, transfer = '') {
   const cid = cleanCid(callerId);
-  const d = await api('RunTzintuk', { token, phones: phones.join(':'), TzintukTimeOut: String(tzSeconds(seconds)), ...(cid ? { callerId: cid } : {}) }, fetchImpl);
+  const d = await api('RunTzintuk', { token, phones: phones.join(':'), TzintukTimeOut: String(tzSeconds(seconds)), ...onAnswer(transfer), ...(cid ? { callerId: cid } : {}) }, fetchImpl);
   if (d.responseStatus !== 'OK') throw new Error(cidError(d, 'הצינתוק לא נשלח'));
   return d;
 }
@@ -75,9 +77,9 @@ const cidError = (d, what) => `ימות המשיח: ${d.message || what}${/calle
 /** A caller id as Yemot takes it: digits only (043-132739 -> 043132739). */
 const cleanCid = (c) => String(c ?? '').replace(/[^\d]/g, '');
 
-export async function listTzintuk(token, list, fetchImpl = fetch, callerId = '', seconds = TZ_SECONDS) {
+export async function listTzintuk(token, list, fetchImpl = fetch, callerId = '', seconds = TZ_SECONDS, transfer = '') {
   const cid = cleanCid(callerId);
-  const d = await api('RunTzintuk', { token, phones: `tzl:${list}`, TzintukTimeOut: String(tzSeconds(seconds)), ...(cid ? { callerId: cid } : {}) }, fetchImpl);
+  const d = await api('RunTzintuk', { token, phones: `tzl:${list}`, TzintukTimeOut: String(tzSeconds(seconds)), ...onAnswer(transfer), ...(cid ? { callerId: cid } : {}) }, fetchImpl);
   if (d.responseStatus !== 'OK') throw new Error(cidError(d, 'הצינתוק לא נשלח'));
   return d;
 }

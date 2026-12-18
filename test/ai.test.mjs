@@ -1770,7 +1770,7 @@ test('tzintukim: work already over -> said now, no ring; a list of the client sy
   assert.deepEqual((await fns2.run('list_tzintuk', {})).lists, [{ name: 'שיעורים', subscribers: 40 }]);
   assert.equal((await fns2.run('list_tzintuk', { list: 'שיעורים' })).needs_confirmation, true);
   assert.equal(rung.length, 0);
-  assert.equal((await fns2.run('list_tzintuk', { list: 'שיעורים', confirmed: true })).sent, true);
+  assert.equal((await fns2.run('list_tzintuk', { list: 'שיעורים', transfer_to: "none", confirmed: true })).sent, true);
   assert.equal(rung[0].phones, 'tzl:שיעורים');
   // the admin by phone: the client's e-mail and systems, and a tzintuk now
   const adm = callFunctions(env, { cfg: { webSearch: false }, admin: true, phone: '0500000001', callId: 'c2', fetchImpl: f });
@@ -1896,7 +1896,7 @@ test('a line inside another system: its paths are under its extension, its own l
   assert.deepEqual(seen, ['6/1', '1']);
   assert.deepEqual((await fns.run('list_tzintuk', { system: 'צפת' })).lists.map((x) => x.name), ['6']);
   await assert.rejects(fns.run('list_tzintuk', { system: 'צפת', list: '1', confirmed: true }), /אין רשימה בשם 1/);
-  await fns.run('list_tzintuk', { system: 'צפת', list: '6', confirmed: true });
+  await fns.run('list_tzintuk', { system: 'צפת', list: '6', transfer_to: "none", confirmed: true });
   assert.deepEqual([rung[0].phones, rung[0].callerId], ['tzl:6', '0770000006']);
 });
 
@@ -2729,7 +2729,7 @@ test('units and a paid tzintuk to numbers: the cost and the balance told first, 
   units = 10;
   assert.equal((await fns.run('phone_tzintuk', { phones: three })).needs_confirmation, true);
   assert.equal(rung.length, 0);
-  const sent = await fns.run('phone_tzintuk', { phones: three, confirmed: true });
+  const sent = await fns.run('phone_tzintuk', { phones: three, transfer_to: "none", confirmed: true });
   assert.equal(sent.sent, true);
   assert.equal(rung[0].phones, '0501112222:0521113333:0531114444');
   await assert.rejects(fns.run('phone_tzintuk', { phones: ['123'] }), /לא תקינים/);
@@ -2740,14 +2740,22 @@ test('units and a paid tzintuk to numbers: the cost and the balance told first, 
   assert.equal(all3.cost_units, 0.3);
   const ask2 = await fns.run('phone_tzintuk', { list: '1', only: 'blocked', seconds: 8, main_number: true });
   assert.deepEqual([ask2.phones, ask2.seconds, ask2.caller_id, ask2.needs_confirmation], [1, 8, '0770000000', true]);
-  await fns.run('phone_tzintuk', { list: '1', only: 'blocked', seconds: 30, main_number: true, confirmed: true });
+  await fns.run('phone_tzintuk', { list: '1', only: 'blocked', seconds: 30, main_number: true, transfer_to: "none", confirmed: true });
   assert.deepEqual([rung[1].phones, rung[1].TzintukTimeOut, rung[1].callerId], ['0501000003', '16', '0770000000']); // 30 -> at most 16
   // the free list tzintuk: 16 seconds, or fewer when asked; from the main number unless another is asked for
-  await fns.run('list_tzintuk', { list: '1', seconds: 5, confirmed: true });
-  assert.deepEqual([rung[2].phones, rung[2].TzintukTimeOut, rung[2].callerId], ['tzl:1', '5', '0770000000']);
-  await fns.run('list_tzintuk', { list: '1', caller_id: '03-1234567', confirmed: true });
+  await fns.run('list_tzintuk', { list: '1', seconds: 5, transfer_to: "5/2", confirmed: true });
+  assert.deepEqual([rung[2].phones, rung[2].TzintukTimeOut, rung[2].callerId, rung[2].onAnswerTransferToFolder], ['tzl:1', '5', '0770000000', '/5/2/']);
+  assert.equal(rung[1].onAnswerTransferToFolder, undefined); // "none": pressing 1 does nothing
+  // not asked where pressing 1 goes: not sent, the AI is told to ask
+  const n = rung.length;
+  const notAsked = await fns.run('list_tzintuk', { list: '1', confirmed: true });
+  assert.equal(notAsked.needs_confirmation, true);
+  assert.match(notAsked.ask_first, /מקישים 1/);
+  assert.equal((await fns.run('phone_tzintuk', { phones: ['0501112222'], confirmed: true })).needs_confirmation, true);
+  assert.equal(rung.length, n);
+  await fns.run('list_tzintuk', { list: '1', caller_id: '03-1234567', transfer_to: "none", confirmed: true });
   assert.equal(rung[3].callerId, '031234567');
-  await fns.run('phone_tzintuk', { phones: ['0501112222'], confirmed: true });
+  await fns.run('phone_tzintuk', { phones: ['0501112222'], transfer_to: "none", confirmed: true });
   assert.equal(rung[4].callerId, '0770000000'); // paid too: the main number by default
 });
 
