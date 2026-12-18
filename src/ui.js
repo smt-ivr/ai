@@ -1538,13 +1538,16 @@ async function viewReports() {
 // ------------------------------------------------------------------ what each client costs (Gemini)
 async function viewCosts() {
   const u = await api('usage');
-  const rate = u.usd_ils || 3.7;
+  const rate = u.usd_ils || 0; // the Bank of Israel's rate; none = dollars only, never a guess
+  const usdTxt = (usd) => '$' + usd.toFixed(usd && usd < 0.01 ? 4 : 2);
   const money = (usd) => {
     usd = usd || 0;
+    if (!rate) return '<b>' + usdTxt(usd) + '</b>';
     const ils = usd * rate;
-    const d = ils && ils < 0.1 ? 3 : 2;
-    return '<b>₪' + ils.toFixed(d) + '</b> <span class="muted small">$' + usd.toFixed(usd && usd < 0.01 ? 4 : 2) + '</span>';
+    return '<b>₪' + ils.toFixed(ils && ils < 0.1 ? 3 : 2) + '</b> <span class="muted small">' + usdTxt(usd) + '</span>';
   };
+  const big = (usd) => rate ? '₪' + (usd * rate).toFixed(2) : usdTxt(usd);
+  const rateLine = u.rate ? 'שער הדולר: ' + u.rate.rate.toFixed(3) + ' ₪, השער היציג של בנק ישראל' + (u.rate.date ? ' מ-' + u.rate.date.split('-').reverse().join('.') : '') + (u.rate.stale ? ' (בנק ישראל לא ענה כרגע, זה השער האחרון שהתקבל)' : '') : 'לא הצלחתי לקבל את שער הדולר מבנק ישראל, ולכן הסכומים בדולרים';
   const who = (r) => r.phone ? '<button class="link" data-phone="' + esc(r.phone) + '">' + phoneLabel(r.phone, r.name) + '</button>' : '<span class="muted">בלי לקוח (הצ׳אט שלך, בדיקות מהדפדפן)</span>';
   const lim = (r) => r.phone ? '<span class="row" style="gap:4px;flex-wrap:nowrap"><input type="number" min="0" step="0.01" style="width:70px" placeholder="יום" data-lday="' + esc(r.phone) + '" value="' + (r.money_day || '') + '">' +
     '<input type="number" min="0" step="0.01" style="width:70px" placeholder="חודש" data-lmonth="' + esc(r.phone) + '" value="' + (r.money_month || '') + '">' +
@@ -1556,10 +1559,10 @@ async function viewCosts() {
   main.innerHTML =
     '<div class="note-box info">' + ic('info') + '<div>כל בקשה ל-Gemini נספרת לפי מה ש-Google מדווח (טוקנים של טקסט, של שמע ושל התשובה), ומחושבת לפי מחירון שאפשר לתקן למטה. הספירה המדויקת ' + since + '. לפני כן יש רק הערכה, מהטוקנים שנשמרו בכל תשובה. הסכום המדויק שחויבת מופיע ב-AI Studio, וכאן הוא מתחלק לפי לקוחות. מגבלה ריקה = בלי מגבלה.</div></div>' +
     '<div class="stats">' +
-    '<div class="stat hero"><div class="ico">' + ic('today') + '</div><div><b>₪' + (u.totals.today * rate).toFixed(2) + '</b><span>היום</span></div></div>' +
-    '<div class="stat"><div class="ico t-accent">' + ic('week') + '</div><div><b>₪' + (u.totals.month * rate).toFixed(2) + '</b><span>החודש</span></div></div>' +
-    '<div class="stat"><div class="ico t-gold">' + ic('week') + '</div><div><b>₪' + (u.totals.d30 * rate).toFixed(2) + '</b><span>30 הימים האחרונים</span></div></div>' +
-    '</div>' +
+    '<div class="stat hero"><div class="ico">' + ic('today') + '</div><div><b>' + big(u.totals.today) + '</b><span>היום</span></div></div>' +
+    '<div class="stat"><div class="ico t-accent">' + ic('week') + '</div><div><b>' + big(u.totals.month) + '</b><span>החודש</span></div></div>' +
+    '<div class="stat"><div class="ico t-gold">' + ic('week') + '</div><div><b>' + big(u.totals.d30) + '</b><span>30 הימים האחרונים</span></div></div>' +
+    '</div><div class="small muted" style="margin:-4px 2px 10px">' + esc(rateLine) + '</div>' +
     '<div class="card"><div class="card-h"><h3>' + ic('users') + ' לפי לקוח</h3></div>' +
     (u.clients.length ? '<div class="table-wrap"><table><thead><tr><th>לקוח</th><th>היום</th><th>החודש</th><th class="hide-sm">30 יום</th><th class="hide-sm">בקשות</th><th>מגבלה בדולרים (יום / חודש)</th></tr></thead><tbody>' +
       u.clients.map((r) => '<tr><td>' + who(r) + '</td><td>' + money(r.today) + '</td><td>' + money(r.month) + '</td><td class="hide-sm">' + money(r.d30) + '</td><td class="hide-sm">' + num(r.requests) + '</td><td>' + lim(r) + '</td></tr>').join('') +
@@ -1569,11 +1572,11 @@ async function viewCosts() {
     (u.before.clients.length ? '<div class="card"><div class="card-h"><h3>' + ic('info') + ' לפני הספירה (הערכה)</h3></div><div class="card-b small muted">לפי סך הטוקנים של כל תשובה בשיחות ובמיילים, במחיר של ' + esc(u.before.model) + '. לא כולל עבודות ברקע, קול של Gemini ותמלולים, ולכן העלות האמיתית הייתה גבוהה יותר.</div><div class="table-wrap"><table><thead><tr><th>לקוח</th><th>הערכה</th><th class="hide-sm">שאלות</th><th class="hide-sm">מאז</th></tr></thead><tbody>' +
       u.before.clients.map((r) => '<tr><td>' + who(r) + '</td><td>' + money(r.estimate) + '</td><td class="hide-sm">' + num(r.questions) + '</td><td class="hide-sm">' + fmtDate(r.first_at) + '</td></tr>').join('') + '</tbody></table></div></div>' : '') +
     '<div class="card"><div class="card-h"><h3>' + ic('sliders') + ' מחירון (דולר למיליון טוקנים)</h3><a class="btn ghost sm" target="_blank" rel="noopener" href="' + esc(u.price_page) + '">המחירים של Google</a></div><div class="card-b">' +
-      '<div class="small muted" style="margin-bottom:8px">מודל נבחר לפי ההתחלה הארוכה ביותר של השם שלו. השורה gemini היא ברירת המחדל לכל מודל אחר. כדאי לבדוק את המחירים מול העמוד של Google ולתקן כאן.</div>' +
+      '<div class="small muted" style="margin-bottom:8px">המחירים מהעמוד של Google (נבדק ב-18.12.2026). מודל נבחר לפי ההתחלה הארוכה ביותר של השם שלו, והשורה gemini היא ברירת המחדל לכל מודל אחר. שם עם @ ותאריך (למשל gemini-3.8-flash@2027-01-01) הוא מחיר שמתחיל ביום הזה: Google מכפילה את המחירים של 3.8 מ-1.1.2027, וזה נכנס לבד.</div>' +
       '<div class="table-wrap"><table><thead><tr><th>מודל</th><th>טקסט נכנס</th><th>שמע נכנס</th><th>יוצא</th><th></th></tr></thead><tbody id="prRows">' +
       models.map(([k, v]) => prow(k, v)).join('') +
       '</tbody></table></div>' +
-      '<div class="row" style="gap:8px;margin-top:8px"><button class="btn ghost sm" id="prAdd">' + ic('plus') + ' מודל</button><label class="small">שער דולר <input type="number" step="0.01" style="width:70px" id="prRate" value="' + rate + '"></label><span class="grow"></span><button class="btn primary sm" id="prSave">' + ic('check') + ' שמירת המחירון</button></div>' +
+      '<div class="row" style="gap:8px;margin-top:8px"><button class="btn ghost sm" id="prAdd">' + ic('plus') + ' מודל</button><span class="grow"></span><button class="btn primary sm" id="prSave">' + ic('check') + ' שמירת המחירון</button></div>' +
       '<div class="small muted" style="margin-top:6px">שינוי המחירון משפיע על בקשות מעכשיו. מה שכבר נספר נשאר במחיר שהיה.</div>' +
     '</div></div>';
   $$('[data-phone]', main).forEach((b) => { b.onclick = () => openPhone(b.dataset.phone); });
@@ -1593,7 +1596,7 @@ async function viewCosts() {
   $('#prSave').onclick = async () => {
     const out = {};
     $$('#prRows tr').forEach((tr) => { const k = $('[data-pm]', tr).value.trim(); if (k) out[k] = { in: $('[data-pi]', tr).value, audio: $('[data-pa]', tr).value, out: $('[data-po]', tr).value }; });
-    try { await api('usage/prices', { method: 'PUT', body: { models: out, usdIls: $('#prRate').value } }); toast('המחירון נשמר'); viewCosts().catch(fail); } catch (e) { fail(e); }
+    try { await api('usage/prices', { method: 'PUT', body: { models: out } }); toast('המחירון נשמר'); viewCosts().catch(fail); } catch (e) { fail(e); }
   };
 }
 

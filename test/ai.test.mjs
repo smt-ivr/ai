@@ -2764,7 +2764,8 @@ test('units and a paid tzintuk to numbers: the cost and the balance told first, 
 test('costs: each Gemini reply is counted for the client of the request (text, audio, out with thinking); the report and a money limit', async () => {
   const { env } = await setup();
   const { meteredFetch, withUsage, setUsage, usageReport, overBudget, putPrices } = await import('../src/usage.js');
-  await putPrices(env, { models: { gemini: { in: 1, audio: 2, out: 10 } }, usdIls: 4 });
+  await putPrices(env, { models: { gemini: { in: 1, audio: 2, out: 10 } } });
+  await putSetting(env, 'usdIls', JSON.stringify({ rate: 4, date: '2026-12-18', at: Math.floor(Date.now() / 1000), source: 'בנק ישראל' }));
   await env.DB.prepare(`INSERT INTO ai_phones (phone, name, created_at, updated_at) VALUES ('0501230000', 'לקוח', 1, 1)`).run();
   const meta = { promptTokenCount: 1000000, promptTokensDetails: [{ modality: 'TEXT', tokenCount: 600000 }, { modality: 'AUDIO', tokenCount: 400000 }], candidatesTokenCount: 50000, thoughtsTokenCount: 50000 };
   const inner = async (url) => String(url).includes('streamGenerateContent')
@@ -2836,4 +2837,26 @@ test('phone book (EnterIDValName.ini): counted with odd lines, a name added or c
   assert.deepEqual([ask.phones, ask.phone_book, ask.cost_units], [3, 'EnterID/EnterIDValName.ini', 0.3]);
   await fns.run('phone_tzintuk', { phone_book: true, confirmed: true });
   assert.equal(rung[0].phones.split(':').sort().join(':'), ['0501000002', '0501000003', '0501000009'].join(':'));
+});
+
+test('prices by date (Google raises them on a set day) and the dollar rate from the Bank of Israel, never guessed', async () => {
+  const { env } = await setup();
+  const { priceOf, DEFAULT_PRICES, usdRate } = await import('../src/usage.js');
+  const P = { models: DEFAULT_PRICES };
+  assert.deepEqual(priceOf(P, 'gemini-3.8-flash', '2026-12-31'), { in: 0.75, audio: 0.75, out: 3.75 });
+  assert.deepEqual(priceOf(P, 'gemini-3.8-flash', '2027-01-01'), { in: 1.5, audio: 1.5, out: 7.5 });
+  assert.equal(priceOf(P, 'gemini-3.8-flash-tts', '2027-02-01').out, 18);
+  assert.equal(priceOf(P, 'gemini-3.5-flash-lite', '2027-02-01').out, 2.5);
+  assert.equal(priceOf(P, 'gemini-9-pro', '2026-12-01').in, 0.75); // an unknown model: the "gemini" row
+  let calls = 0;
+  const bank = async (url) => { calls++; assert.match(String(url), /boi\.org\.il/); return new Response(JSON.stringify({ key: 'USD', currentExchangeRate: 3.321, unit: 1, lastUpdate: '2026-12-18T10:21:05Z' })); };
+  const r = await usdRate(env, bank);
+  assert.deepEqual([r.rate, r.date, r.source], [3.321, '2026-12-18', 'בנק ישראל']);
+  await usdRate(env, bank);
+  assert.equal(calls, 1); // kept for 6 hours
+  await env.DB.prepare(`UPDATE ai_settings SET value = json_set(value, '$.at', 1) WHERE key = 'usdIls'`).run();
+  const down = await usdRate(env, async () => { throw new Error('down'); });
+  assert.deepEqual([down.rate, down.stale], [3.321, true]); // the bank is down: its last rate, marked
+  await env.DB.prepare(`DELETE FROM ai_settings WHERE key = 'usdIls'`).run();
+  assert.equal(await usdRate(env, async () => { throw new Error('down'); }), null); // nothing from the bank: no rate at all
 });

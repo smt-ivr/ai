@@ -1298,7 +1298,7 @@ export function adminFunctions(env, by, fetchImpl = fetch) {
       try {
         const { usageReport } = await import('./usage.js');
         const u = await usageReport(env);
-        const ils = (x) => `${(x * u.usd_ils).toFixed(2)} ש"ח`;
+        const ils = (x) => (u.usd_ils ? `${(x * u.usd_ils).toFixed(2)} ש"ח` : `${x.toFixed(2)} דולר`);
         out.costs = { since: new Date(u.since * 1000).toISOString().slice(0, 10), today: ils(u.totals.today), month: ils(u.totals.month),
           clients_month: u.clients.slice(0, 15).map((c) => ({ client: c.name || c.phone || 'בלי לקוח (צ\'אט ובדיקות)', today: ils(c.today), month: ils(c.month) })),
           note: 'עלות Gemini לפי לקוח, מחושבת לפי המחירון בממשק (לשונית עלויות). החיוב המדויק ב-AI Studio' };
